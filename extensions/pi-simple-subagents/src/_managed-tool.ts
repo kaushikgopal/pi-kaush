@@ -122,6 +122,9 @@ export function prepareManagedLaunch(input: {
       systemPrompt: agent.systemPrompt,
       ...(agent.emoji ? { emoji: agent.emoji } : {}),
       ...(tools ? { tools: [...tools] } : {}),
+      ...(agent.maxRuntimeMs !== undefined
+        ? { maxRuntimeMs: agent.maxRuntimeMs }
+        : {}),
     },
     ...(profileName ? { profile: profileName } : {}),
     modelCandidates,

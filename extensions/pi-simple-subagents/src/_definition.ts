@@ -9,6 +9,7 @@ import {
   getAgentDir,
   parseFrontmatter,
 } from "@earendil-works/pi-coding-agent";
+import { isAgentRuntimeLimit } from "./_limits.ts";
 
 export type AgentScope = "user" | "project" | "both";
 
@@ -20,6 +21,8 @@ export interface AgentConfig {
   model?: string;
   profile?: string;
   confirmProjectAgents?: boolean;
+  /** Replaces the configured total runtime limit for this agent; 0 disables it. */
+  maxRuntimeMs?: number;
   systemPrompt: string;
   source: "user" | "project";
   filePath: string;
@@ -33,6 +36,7 @@ interface AgentFrontmatter extends Record<string, unknown> {
   model?: string;
   profile?: string;
   confirmProjectAgents?: boolean;
+  maxRuntimeMs?: unknown;
 }
 
 export interface AgentDiscoveryResult {
@@ -92,6 +96,9 @@ function loadAgentsFromDir(
         : {}),
       ...(typeof frontmatter.confirmProjectAgents === "boolean"
         ? { confirmProjectAgents: frontmatter.confirmProjectAgents }
+        : {}),
+      ...(isAgentRuntimeLimit(frontmatter.maxRuntimeMs)
+        ? { maxRuntimeMs: frontmatter.maxRuntimeMs }
         : {}),
       systemPrompt: body,
       source,

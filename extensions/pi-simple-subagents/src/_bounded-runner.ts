@@ -40,7 +40,7 @@ import {
   type SubagentIsolationOptions,
   type SubagentTimeoutReason,
 } from "./_execution.ts";
-import type { SubagentLimitsConfig } from "./_limits.ts";
+import { limitsForAgent, type SubagentLimitsConfig } from "./_limits.ts";
 import {
   booleanValue,
   errorText,
@@ -508,6 +508,11 @@ type Termination = "abort" | "shutdown" | SubagentTimeoutReason;
 interface ChildProcessSpec {
   readonly args: readonly string[];
   readonly cwd: string;
+  /** The agent's limits after its `maxRuntimeMs` override. */
+  readonly limits: Pick<
+    SubagentLimitsConfig,
+    "maxRuntimeMs" | "maxInactivityMs"
+  >;
 }
 
 /** Spawns the child and streams it into `result` until it closes. */
@@ -518,7 +523,7 @@ function streamChild(
   transcript: TranscriptArtifact,
   emitUpdate: () => void,
 ): Promise<{ code: number; termination?: Termination }> {
-  const { signal, limits, trace } = ctx;
+  const { signal, trace } = ctx;
   let termination: Termination | undefined;
   return new Promise((resolve) => {
     const invocation = getPiInvocation([...spec.args]);
@@ -555,7 +560,7 @@ function streamChild(
       watchdog?.stop();
       activeProcess.terminate();
     };
-    watchdog = createSubagentExecutionWatchdog(limits, requestTermination);
+    watchdog = createSubagentExecutionWatchdog(spec.limits, requestTermination);
 
     const processLine = (line: string) => {
       if (applyChildEvent(result, parseChildEventLine(line))) emitUpdate();
@@ -646,7 +651,7 @@ function removeQuietly(remove: () => void): void {
 function settleResult(
   result: SingleResult,
   outcome: { code: number; termination?: Termination },
-  limits: SubagentLimitsConfig,
+  limits: Pick<SubagentLimitsConfig, "maxRuntimeMs" | "maxInactivityMs">,
 ): void {
   switch (outcome.termination) {
     case undefined:
@@ -766,9 +771,10 @@ async function runSingleAgent(
     if (transcript.error) result.transcriptError = transcript.error;
 
     result.status = { kind: "running" };
+    const agentLimits = limitsForAgent(limits, agent);
     const outcome = await streamChild(
       ctx,
-      { args, cwd },
+      { args, cwd, limits: agentLimits },
       result,
       transcript,
       emitUpdate,
@@ -784,7 +790,7 @@ async function runSingleAgent(
         linkSessionParent(sessionFilePath, ctx.sessionFile);
       }
     }
-    settleResult(result, outcome, limits);
+    settleResult(result, outcome, agentLimits);
     return result;
   } finally {
     releaseConcurrency?.();

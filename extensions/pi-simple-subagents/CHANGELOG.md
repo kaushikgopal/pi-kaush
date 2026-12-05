@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add a `maxRuntimeMs` agent frontmatter key that replaces the configured
+  total runtime limit for that agent, so a long-running orchestrator can run
+  past the default two hours. `0` disables the limit; the inactivity limit
+  still applies.
+
 - Open interactive workers in a column right of the caller in Herdr and Rex.
   The first worker splits right; later workers split below the newest worker.
 

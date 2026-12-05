@@ -18,6 +18,25 @@ export interface SubagentLimitsConfig {
   persistChildSessions: boolean;
 }
 
+/** True for an agent `maxRuntimeMs` override within the hard ceiling; 0 disables the limit. */
+export function isAgentRuntimeLimit(value: unknown): value is number {
+  return (
+    Number.isSafeInteger(value) &&
+    (value as number) >= 0 &&
+    (value as number) <= HARD_MAX_CHILD_EXECUTION_MS
+  );
+}
+
+/** The limits one agent runs under: its `maxRuntimeMs` override, else the configured one. */
+export function limitsForAgent<T extends { readonly maxRuntimeMs: number }>(
+  limits: T,
+  agent: { readonly maxRuntimeMs?: number },
+): T {
+  return agent.maxRuntimeMs === undefined
+    ? limits
+    : { ...limits, maxRuntimeMs: agent.maxRuntimeMs };
+}
+
 function fail(message: string): never {
   throw new Error(`Invalid subagent limits: ${message}`);
 }

@@ -169,6 +169,12 @@ export function isManagedHandle(value: string): boolean {
   return HANDLE_PATTERN.test(value);
 }
 
+function nonNegativeInteger(value: unknown): number | undefined {
+  return Number.isSafeInteger(value) && (value as number) >= 0
+    ? (value as number)
+    : undefined;
+}
+
 function opt<K extends string, V>(
   key: K,
   value: V | undefined,
@@ -458,6 +464,8 @@ export interface StoredLaunch {
     readonly emoji?: string;
     readonly source: "user" | "project";
     readonly tools?: readonly string[];
+    /** The agent's runtime-limit override; absent uses the configured limit. */
+    readonly maxRuntimeMs?: number;
   };
   readonly profile?: string;
   readonly modelCandidates: readonly string[];
@@ -573,6 +581,7 @@ function parseLaunch(value: unknown): StoredLaunch | undefined {
       source,
       ...opt("emoji", stringValue(value.agent.emoji)),
       ...opt("tools", stringArray(value.agent.tools)),
+      ...opt("maxRuntimeMs", nonNegativeInteger(value.agent.maxRuntimeMs)),
     },
     modelCandidates: candidates,
     cwd,

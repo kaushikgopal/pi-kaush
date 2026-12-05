@@ -17,7 +17,10 @@ import {
   formatProfileDisplayName,
   resolveAgentDisplayName,
 } from "../src/_display.ts";
-import type { SubagentLimitsConfig } from "../src/_limits.ts";
+import {
+  HARD_MAX_CHILD_EXECUTION_MS,
+  type SubagentLimitsConfig,
+} from "../src/_limits.ts";
 const limits: SubagentLimitsConfig = {
   version: 1,
   maxDepth: 2,
@@ -242,6 +245,42 @@ describe("project-agent approval frontmatter", () => {
     expect(
       shouldConfirmProjectAgent({ ...agent, confirmProjectAgents: false }),
     ).toBe(false);
+  });
+});
+
+describe("agent runtime-limit frontmatter", () => {
+  test("loads a maxRuntimeMs override and ignores invalid values", () => {
+    const projectDir = mkdtempSync(join(tmpdir(), "pi-agent-definition-"));
+    try {
+      const agentsDir = join(projectDir, ".pi", "agents");
+      mkdirSync(agentsDir, { recursive: true });
+      const write = (name: string, maxRuntimeMs: string) =>
+        writeFileSync(
+          join(agentsDir, `${name}.md`),
+          `---\nname: ${name}\ndescription: Agent\nmaxRuntimeMs: ${maxRuntimeMs}\n---\nInstructions\n`,
+        );
+      write("long", "28800000");
+      write("unlimited", "0");
+      write("negative", "-1");
+      write("text", "forever");
+      write("huge", String(HARD_MAX_CHILD_EXECUTION_MS + 1));
+
+      const limits = Object.fromEntries(
+        discoverAgents(projectDir, "project").agents.map((agent) => [
+          agent.name,
+          agent.maxRuntimeMs,
+        ]),
+      );
+      expect(limits).toEqual({
+        long: 28_800_000,
+        unlimited: 0,
+        negative: undefined,
+        text: undefined,
+        huge: undefined,
+      });
+    } finally {
+      rmSync(projectDir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -171,6 +171,41 @@ describe("bounded process admission", () => {
   });
 });
 
+describe("bounded runtime limits", () => {
+  test("an agent maxRuntimeMs override times out a child the configured limits allow", async () => {
+    // The child closes on its own after 200 ms; only the agent's 30 ms limit stops it first.
+    mocks.spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+      });
+      setTimeout(() => {
+        child.stdout.end();
+        child.stderr.end();
+        child.emit("exit", 0, null);
+        child.emit("close", 0, null);
+      }, 200);
+      return child;
+    });
+    const { context } = makeRunContext(randomUUID());
+    const limited = { ...context, agents: [{ ...agent, maxRuntimeMs: 30 }] };
+
+    const outcome = await runBoundedPlan(limited, {
+      kind: "single",
+      item: { agent: "bee", task: "run long" },
+    });
+    if (outcome.kind !== "completed") throw new Error(outcome.message);
+    const result = outcome.results[0]!;
+    expect(result.status).toEqual({ kind: "timedOut", reason: "runtime" });
+    expect(result.errorMessage).toBe(
+      "Subagent exceeded the total runtime limit of 30 ms.",
+    );
+    if (result.transcriptPath)
+      rmSync(dirname(result.transcriptPath), { recursive: true, force: true });
+  });
+});
+
 describe("bounded child streams", () => {
   test("preserves UTF-8 characters split across child stream chunks", async () => {
     const output = "The child says 🐝 and café.";

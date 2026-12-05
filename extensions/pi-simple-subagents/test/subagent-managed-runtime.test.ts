@@ -1565,6 +1565,51 @@ describe("managed runtime delivery and fallback safety", () => {
     expect(gate.status.active).toBe(0);
   });
 
+  test("an agent maxRuntimeMs override replaces the configured limit for its worker", async () => {
+    // Configured limits disable the runtime watchdog; the agent sets 40 ms.
+    const limited = setup({ ports: { watchdogGraceMs: 40 } });
+    limited.host.behavior = () => [{ kind: "stuck" }];
+    const { handle } = await limited.runtime.spawn(
+      launch({
+        agent: {
+          name: "stark",
+          source: "user",
+          systemPrompt: "Orchestrate.",
+          maxRuntimeMs: 40,
+        },
+      }),
+    );
+    const boot = decodeManagedBootEnv(limited.host.last.request.env);
+    expect(boot.kind === "ok" && boot.boot.limits.maxRuntimeMs).toBe(40);
+    await waitFor(() => limited.host.last.terminated);
+    await waitFor(() => limited.runtime.status(handle).lifecycle === "exited");
+    expect(limited.runtime.status(handle).lastError).toContain("runtime limit");
+
+    // Configured limits stop after 40 ms; the agent disables the limit with 0.
+    const unlimited = setup({
+      limits: { maxRuntimeMs: 40 },
+      ports: { watchdogGraceMs: 40 },
+    });
+    unlimited.host.behavior = () => [{ kind: "stuck" }];
+    const long = await unlimited.runtime.spawn(
+      launch({
+        agent: {
+          name: "stark",
+          source: "user",
+          systemPrompt: "Orchestrate.",
+          maxRuntimeMs: 0,
+        },
+      }),
+    );
+    await tick(200);
+    expect(unlimited.host.last.terminated).toBe(false);
+    expect(unlimited.runtime.status(long.handle)).toMatchObject({
+      lifecycle: "running",
+      live: true,
+    });
+    await unlimited.runtime.stop(long.handle);
+  });
+
   test("the parent terminates a worker that ignores its own inactivity limit", async () => {
     const { runtime, host, gate } = setup({
       limits: { maxInactivityMs: 20 },

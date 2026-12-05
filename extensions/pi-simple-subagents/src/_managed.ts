@@ -31,7 +31,7 @@ import {
 } from "./_delegation.ts";
 import { formatAgentDisplayName } from "./_display.ts";
 import { getPiInvocation } from "./_execution.ts";
-import type { SubagentLimitsConfig } from "./_limits.ts";
+import { limitsForAgent, type SubagentLimitsConfig } from "./_limits.ts";
 import {
   defaultSleep,
   ManagedError,
@@ -109,6 +109,8 @@ export interface ManagedLaunch {
   readonly agent: Pick<AgentConfig, "name" | "source" | "systemPrompt"> & {
     readonly emoji?: string;
     readonly tools?: readonly string[];
+    /** Replaces the configured total runtime limit for this worker; 0 disables it. */
+    readonly maxRuntimeMs?: number;
   };
   readonly profile?: string;
   /** Ordered model refs (may carry a `:thinking` suffix). Empty uses Pi's default model. */
@@ -673,6 +675,9 @@ class ManagedRuntimeImpl implements ManagedRuntime {
           source: launch.agent.source,
           ...(launch.agent.emoji ? { emoji: launch.agent.emoji } : {}),
           ...(launch.agent.tools ? { tools: [...launch.agent.tools] } : {}),
+          ...(launch.agent.maxRuntimeMs !== undefined
+            ? { maxRuntimeMs: launch.agent.maxRuntimeMs }
+            : {}),
         },
         modelCandidates: [...launch.modelCandidates],
         cwd: launch.cwd,
@@ -1083,7 +1088,8 @@ class ManagedRuntimeImpl implements ManagedRuntime {
           freshAttempt: fresh,
           holdOnInitialModelError: hold,
           limits: {
-            maxRuntimeMs: this.limits.maxRuntimeMs,
+            maxRuntimeMs: limitsForAgent(this.limits, config.launch.agent)
+              .maxRuntimeMs,
             maxInactivityMs: this.limits.maxInactivityMs,
           },
         }),
@@ -1326,6 +1332,7 @@ class ManagedRuntimeImpl implements ManagedRuntime {
    */
   private async watchWorker(handle: string, worker: LiveWorker): Promise<void> {
     const paths = managedPaths(this.dirOf(handle));
+    const agent = this.readOwned(handle)?.launch.agent ?? {};
     while (this.state.live.get(handle) === worker) {
       const status = readChildStatus(paths.status);
       let running = false;
@@ -1343,7 +1350,7 @@ class ManagedRuntimeImpl implements ManagedRuntime {
         }
         const verdict = watchdogVerdict(
           status,
-          this.limits,
+          limitsForAgent(this.limits, agent),
           this.ports.now(),
           this.ports.watchdogGraceMs,
         );

@@ -84,12 +84,15 @@ export function createPiCodingAgentMock() {
         if (separator === -1) continue;
         const key = line.slice(0, separator).trim();
         const raw = line.slice(separator + 1).trim();
+        // Mirrors YAML scalars: booleans and integers parse; the rest stay strings.
         frontmatter[key] =
           raw === "true"
             ? true
             : raw === "false"
               ? false
-              : raw.replace(/^["']|["']$/g, "");
+              : /^\d+$/.test(raw)
+                ? Number(raw)
+                : raw.replace(/^["']|["']$/g, "");
       }
       return {
         frontmatter: frontmatter as T,

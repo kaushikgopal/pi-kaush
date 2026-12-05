@@ -238,8 +238,11 @@ All smoke tests use a deterministic local provider, not network model calls.
 ## Agents
 
 Agent definitions are Markdown files with optional frontmatter (`emoji`,
-`profile`, `model`, `tools`, `confirmProjectAgents`). Declare either `profile`
-or `model`, not both. Discovery:
+`profile`, `model`, `tools`, `confirmProjectAgents`, `maxRuntimeMs`). Declare
+either `profile` or `model`, not both. `maxRuntimeMs` replaces the configured
+total runtime limit for that agent's bounded runs and interactive
+assignments, up to seven days; `0` disables it. Use it for long-running
+orchestrators. The inactivity limit still applies. Discovery:
 
 1. user: `~/.pi/agent/agents/*.md`
 2. project: nearest `.pi/agents/*.md`, with `agentScope: "project" | "both"`
