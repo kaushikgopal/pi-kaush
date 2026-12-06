@@ -19,6 +19,8 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { parseChildEvent, parseChildMessage } from "./_child-events.ts";
+import { decodeModelFallbacks, MODEL_FALLBACKS_ENV } from "./_delegation.ts";
+import { registerModelFallback } from "./_model-fallback.ts";
 import {
   formatAssignmentPrompt,
   formatSteerPrompt,
@@ -439,8 +441,10 @@ export class ManagedChildBridge {
       if (text.trim()) capture.lastText = text;
       if (parsed.stopReason !== undefined)
         capture.stopReason = parsed.stopReason;
+      // A later turn (for example after a model fallback) replaces an earlier error.
       if (parsed.errorMessage !== undefined)
         capture.errorMessage = parsed.errorMessage;
+      else delete capture.errorMessage;
     }
     this.flush();
   }
@@ -472,6 +476,22 @@ export class ManagedChildBridge {
       this.deliverNext();
       this.flush();
     }
+  }
+
+  /**
+   * True while a model error would hold this worker for the parent's fresh
+   * relaunch on the next candidate: the initial assignment, before any tool
+   * ran. Mirrors the hold condition in `conclude`; in-session fallback must
+   * defer to it so one failure never walks the candidate list twice.
+   */
+  parentWillRelaunch(): boolean {
+    const active = this.ledger.active();
+    return (
+      this.options.holdOnInitialModelError &&
+      active !== undefined &&
+      this.ledger.isInitial(active.id) &&
+      !this.status.toolActivity
+    );
   }
 
   /** session_shutdown: record honest final states; nothing is replayed later. */
@@ -955,6 +975,13 @@ export default function managedChildExtension(pi: ExtensionAPI): void {
   pi.on("session_before_compact", () => bridge.onCompactionStart());
   pi.on("session_compact", () => bridge.onCompactionEnd());
   pi.on("agent_settled", () => bridge.onSettled());
+  // In-session fallback switches this worker's model after a mid-run model
+  // error. The parent's config keeps the starting candidate, so a later
+  // resume starts on it again.
+  registerModelFallback(pi, {
+    fallbacks: decodeModelFallbacks(process.env[MODEL_FALLBACKS_ENV]),
+    parentWillRelaunch: () => bridge.parentWillRelaunch(),
+  });
   pi.on("session_shutdown", (event) => {
     // Reload re-instantiates this extension; the next bridge resumes from status.json.
     if (event.reason === "reload") bridge.dispose();

@@ -25,7 +25,8 @@ interface AvailableModel {
   name?: string;
 }
 
-function parseModelSpec(modelSpec: string): {
+/** Splits a `model:thinkingLevel` spec; a suffix that is not a thinking level stays in the model. */
+export function parseModelSpec(modelSpec: string): {
   model: string;
   thinkingLevel?: ModelAliasThinkingLevel;
 } {
@@ -243,13 +244,38 @@ export function delegationTraceEnvironment(
   };
 }
 
+/** Profile candidates after a child's starting model, for its mid-run fallback. */
+export const MODEL_FALLBACKS_ENV = "PI_SUBAGENT_MODEL_FALLBACKS";
+
+export function encodeModelFallbacks(refs: readonly string[]): string {
+  return refs.length > 0 ? JSON.stringify(refs) : "";
+}
+
+/** The child's remaining candidates; malformed or missing input means none. */
+export function decodeModelFallbacks(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (ref): ref is string => typeof ref === "string" && !!ref.trim(),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function buildSubagentEnvironment(
   trace: DelegationTrace,
   baseEnv: NodeJS.ProcessEnv = process.env,
+  modelFallbacks: readonly string[] = [],
 ): NodeJS.ProcessEnv {
   return {
     ...stripParentControlEnvironment(baseEnv),
     ...delegationTraceEnvironment(trace),
+    // Always set, even when empty, so a child never inherits its parent's list.
+    [MODEL_FALLBACKS_ENV]: encodeModelFallbacks(modelFallbacks),
   };
 }
 

@@ -106,6 +106,7 @@ import {
 } from "./_subagent-command.ts";
 import { formatUsageCompact } from "./_usage.ts";
 import { registerSubagentYield } from "./_yield.ts";
+import { registerBoundedModelFallback } from "./_model-fallback.ts";
 
 const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
   description:
@@ -889,8 +890,10 @@ export function registerSubagent(
   extensionDir = path.dirname(fileURLToPath(import.meta.url)),
   options: SubagentRegistrationOptions = {},
 ) {
-  if (currentDelegationDepth() > 0 && !isManagedChildProcess())
+  if (currentDelegationDepth() > 0 && !isManagedChildProcess()) {
     registerSubagentYield(pi);
+    registerBoundedModelFallback(pi);
+  }
   const profilesPath = resolveProfilesPath(getAgentDir());
   // Registration-time snapshot drives the tool schema (profile-name enum) and
   // description; call-time resolution reloads on file change so ladder edits

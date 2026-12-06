@@ -43,6 +43,7 @@ const expected = [
   "src/_managed-tool.ts",
   "src/_managed-ui.ts",
   "src/_managed.ts",
+  "src/_model-fallback.ts",
   "src/_parse.ts",
   "src/_process-tree.ts",
   "src/_profile-attempts.ts",

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fall back to the next profile candidate mid-run. When a model turn fails and
+  Pi stops retrying it, for example on a usage limit, a child switches its own
+  session to the next candidate and continues the task instead of failing.
+  Context overflow and aborted runs never fall back.
+
 - Add a `maxRuntimeMs` agent frontmatter key that replaces the configured
   total runtime limit for that agent, so a long-running orchestrator can run
   past the default two hours. `0` disables the limit; the inactivity limit

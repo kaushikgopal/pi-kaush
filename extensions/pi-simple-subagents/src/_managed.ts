@@ -6,8 +6,8 @@
  * launched, persists parent-side state in `config.json`/inbox files, and reads
  * child-owned `status.json` (see `_managed-store.ts`).
  *
- * Hosting: in Herdr (HERDR_ENV=1 with a caller workspace) or Rex (REX_SESSION
- * and REX_BLOCK) each worker is a native interactive Pi in an unfocused
+ * Hosting: in Herdr (HERDR_ENV=1 with a caller workspace) or Rex (REX_BLOCK,
+ * with optional REX_SESSION) each worker is a native interactive Pi in an unfocused
  * extension-owned pane in a column right of the caller; elsewhere it is a portable
  * `pi --mode rpc` subprocess whose open stdin keeps it alive. All hosts
  * load the `_managed-child.ts` bridge, so control never depends on terminal
@@ -28,6 +28,8 @@ import {
   currentDelegationDepth,
   type DelegationTrace,
   delegationTraceEnvironment,
+  encodeModelFallbacks,
+  MODEL_FALLBACKS_ENV,
 } from "./_delegation.ts";
 import { formatAgentDisplayName } from "./_display.ts";
 import { getPiInvocation } from "./_execution.ts";
@@ -1078,6 +1080,10 @@ class ManagedRuntimeImpl implements ManagedRuntime {
         // Pane hosts use their server's environment; empty selects the default pool.
         PI_INTERCOM_SCOPE_ID: this.env.PI_INTERCOM_SCOPE_ID?.trim() || "",
         ...delegationTraceEnvironment(config.launch.trace),
+        // The worker switches to these itself after a mid-run model error.
+        [MODEL_FALLBACKS_ENV]: encodeModelFallbacks(
+          candidates.slice(config.candidateIndex + 1),
+        ),
         ...encodeManagedBootEnv({
           dir: paths.dir,
           bootId,

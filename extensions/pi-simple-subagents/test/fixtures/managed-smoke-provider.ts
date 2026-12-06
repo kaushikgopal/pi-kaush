@@ -11,6 +11,9 @@ import {
 const API = "managed-smoke-api";
 const PROVIDER = "managed-smoke";
 const MODEL = "offline";
+/** Answers the first user turn, then fails like an exhausted subscription. */
+const EXHAUSTED_MODEL = "exhausted-after-first";
+const USAGE_LIMIT_ERROR = "Codex error: The usage limit has been reached";
 
 function textOf(message: TranscriptContext["messages"][number]): string {
   if (message.role !== "user") return "";
@@ -48,6 +51,22 @@ function streamYield(model: Model<string>, context: TranscriptContext) {
   const stream = createAssistantMessageEventStream();
   queueMicrotask(() => {
     const users = context.messages.filter((message) => message.role === "user");
+    if (model.id === EXHAUSTED_MODEL && users.length > 1) {
+      const failed: AssistantMessage = {
+        ...assistantMessage(model, {
+          type: "toolCall",
+          id: "unused",
+          name: "yield",
+          arguments: {},
+        }),
+        content: [],
+        stopReason: "error",
+        errorMessage: USAGE_LIMIT_ERROR,
+      };
+      stream.push({ type: "error", reason: "error", error: failed });
+      stream.end(failed);
+      return;
+    }
     const latestUserText =
       users.length > 0 ? textOf(users[users.length - 1]!) : "";
     const historyMessages = context.messages.filter(
@@ -121,18 +140,16 @@ export default function managedSmokeProvider(pi: ExtensionAPI): void {
     baseUrl: "http://127.0.0.1:9/no-network",
     apiKey: "offline",
     api: API,
-    models: [
-      {
-        id: MODEL,
-        name: "Offline managed smoke model",
-        api: API,
-        reasoning: false,
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 8_192,
-        maxTokens: 128,
-      },
-    ],
+    models: [MODEL, EXHAUSTED_MODEL].map((id) => ({
+      id,
+      name: `Offline managed smoke model (${id})`,
+      api: API,
+      reasoning: false,
+      input: ["text" as const],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 8_192,
+      maxTokens: 128,
+    })),
     streamSimple(model, context) {
       return streamYield(model, context);
     },

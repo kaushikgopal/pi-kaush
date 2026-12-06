@@ -117,6 +117,14 @@ workers hold them all, background runs fail immediately and name workers to stop
   overrides an invocation profile, which overrides the agent's `profile`
   frontmatter, then its legacy `model` field. Bare ids resolve family-scoped
   by nearest version; qualified refs pass through to the child for validation.
+- **Mid-run model fallback**: a child that starts on a profile candidate
+  receives the candidates after it. When a model turn fails and Pi stops
+  retrying it, for example on a usage limit, the child switches its own session
+  to the next candidate and continues the same task with its completed tool
+  calls intact. It skips context overflow, which Pi compacts instead, and
+  aborted runs. Before any tool runs, the parent still relaunches the next
+  candidate in a fresh process or session. Each new child starts on the first
+  candidate again.
 
 ## Interactive mode
 

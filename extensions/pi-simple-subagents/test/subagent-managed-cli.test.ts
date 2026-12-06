@@ -142,7 +142,12 @@ function makeRuntime(
   });
 }
 
-function smokeLaunch(cwd: string, parentSessionId: string, task: string) {
+function smokeLaunch(
+  cwd: string,
+  parentSessionId: string,
+  task: string,
+  modelCandidates: readonly string[] = ["managed-smoke/offline"],
+) {
   return {
     agent: {
       name: "managed-cli-smoke",
@@ -150,7 +155,7 @@ function smokeLaunch(cwd: string, parentSessionId: string, task: string) {
       systemPrompt: "Complete the assignment with the provided yield tool.",
       tools: ["yield"],
     },
-    modelCandidates: ["managed-smoke/offline"],
+    modelCandidates,
     cwd,
     trace: {
       rootSessionId: parentSessionId,
@@ -441,6 +446,73 @@ describe.sequential("managed worker real Pi CLI smoke", () => {
     const sandbox = await createSandbox("managed-cli-smoke-");
     try {
       await runOfflineRpcSmoke(sandbox);
+    } finally {
+      await rm(sandbox.root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("switches models in the same session after a mid-run usage limit", async () => {
+    const sandbox = await createSandbox("managed-cli-fallback-");
+    try {
+      await withTemporaryProcessEnv(
+        { PI_CODING_AGENT_DIR: sandbox.agentDir, PI_OFFLINE: "1" },
+        async () => {
+          const runtime = makeRuntime(
+            sandbox,
+            runtimeEnvironment(sandbox.agentDir, true),
+            new SessionConcurrencyGate(SMOKE_LIMITS.maxConcurrency),
+            createRpcHost(new SubagentProcessRegistry()),
+          );
+          let handle: string | undefined;
+          try {
+            // The first model answers once, then fails like an exhausted subscription.
+            const first = await runtime.spawn(
+              smokeLaunch(
+                sandbox.cwd,
+                runtime.parentSessionId,
+                "FIRST before the limit",
+                [
+                  "managed-smoke/exhausted-after-first",
+                  "managed-smoke/offline",
+                ],
+              ),
+            );
+            handle = first.handle;
+            expect(
+              await runtime.wait(first.handle, {
+                assignmentId: first.assignmentId,
+                timeoutMs: 45_000,
+              }),
+            ).toMatchObject({
+              state: "completed",
+              model: "managed-smoke/exhausted-after-first",
+            });
+
+            const second = runtime.send(first.handle, "SECOND after the limit");
+            const result = await runtime.wait(first.handle, {
+              assignmentId: second.assignmentId,
+              timeoutMs: 45_000,
+            });
+            expect(result).toMatchObject({
+              state: "completed",
+              model: "managed-smoke/offline",
+              outcome: { source: "yield" },
+            });
+            // The new model's latest user turn is the fallback notice, after the task.
+            expect(result.outcome?.result).toContain("The previous model");
+            expect(result.outcome?.result).toContain("userTurns=3");
+            // Same session: no relaunch, and the parent still lists one attempt.
+            const worker = runtime.status(first.handle);
+            expect(worker.sessionId).toBe(first.handle);
+            expect(worker.attempts).toEqual([]);
+            const transcript = await readFile(worker.sessionFile!, "utf8");
+            expect(transcript).toContain("subagent-model-fallback");
+            expect(transcript).toContain("The usage limit has been reached");
+          } finally {
+            if (handle) await runtime.stop(handle).catch(() => {});
+          }
+        },
+      );
     } finally {
       await rm(sandbox.root, { recursive: true, force: true });
     }

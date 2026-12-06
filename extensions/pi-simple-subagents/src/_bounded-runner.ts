@@ -419,6 +419,8 @@ export interface RunRequest {
 interface Attempt {
   readonly model?: string;
   readonly profile?: string;
+  /** Profile candidates after `model`; the child switches to them after a mid-run model error. */
+  readonly modelFallbacks?: readonly string[];
 }
 
 function snapshot(result: SingleResult): SingleResult {
@@ -497,7 +499,9 @@ export function applyChildEvent(
     if (msg.model) result.model = msg.model;
     if (result.yieldStatus === undefined) {
       if (msg.stopReason) result.stopReason = msg.stopReason;
+      // A later turn (for example after a model fallback) replaces an earlier error.
       if (msg.errorMessage) result.errorMessage = msg.errorMessage;
+      else delete result.errorMessage;
     }
   }
   return true;
@@ -513,6 +517,7 @@ interface ChildProcessSpec {
     SubagentLimitsConfig,
     "maxRuntimeMs" | "maxInactivityMs"
   >;
+  readonly modelFallbacks: readonly string[];
 }
 
 /** Spawns the child and streams it into `result` until it closes. */
@@ -530,7 +535,7 @@ function streamChild(
     const isolatedProcessGroup = shouldIsolateSubagentProcess(trace.depth);
     const proc = spawn(invocation.command, invocation.args, {
       cwd: spec.cwd,
-      env: buildSubagentEnvironment(trace),
+      env: buildSubagentEnvironment(trace, process.env, spec.modelFallbacks),
       detached: isolatedProcessGroup,
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
@@ -774,7 +779,12 @@ async function runSingleAgent(
     const agentLimits = limitsForAgent(limits, agent);
     const outcome = await streamChild(
       ctx,
-      { args, cwd, limits: agentLimits },
+      {
+        args,
+        cwd,
+        limits: agentLimits,
+        modelFallbacks: attempt.modelFallbacks ?? [],
+      },
       result,
       transcript,
       emitUpdate,
@@ -873,10 +883,11 @@ async function runAgentWithProfile(
 
   const attempts: ModelAttempt[] = [];
   let finalResult: SingleResult | undefined;
-  for (const model of plan.candidates) {
+  for (const [index, model] of plan.candidates.entries()) {
     const result = await runSingleAgent(ctx, request, {
       model,
       profile: plan.profile,
+      modelFallbacks: plan.candidates.slice(index + 1),
     });
     attempts.push(summarizeModelAttempt(result));
     result.attempts = [...attempts];
