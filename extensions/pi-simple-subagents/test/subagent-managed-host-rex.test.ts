@@ -436,6 +436,8 @@ describe("rex host", () => {
     };
     const registry = new SubagentProcessRegistry();
     expect(detectManagedHost(context, registry, 2).kind).toBe("rex");
+    const { REX_SESSION: _omitted, ...blockOnlyContext } = context;
+    expect(detectManagedHost(blockOnlyContext, registry, 2).kind).toBe("rex");
     expect(
       detectManagedHost({ ...context, REX_BLOCK: " " }, registry, 2).kind,
     ).toBe("rpc");
@@ -458,6 +460,53 @@ describe("rex host", () => {
         2,
       ).kind,
     ).toBe("herdr");
+  });
+
+  test("scopes -s with REX_BLOCK when REX_SESSION is omitted", async () => {
+    const binDir = tempDir("managed-rex-block-only-");
+    const rexBin = path.join(binDir, "rex");
+    const callsFile = path.join(binDir, "calls.log");
+    // Fake rex binary that logs every invocation and returns valid split/wait output.
+    fs.writeFileSync(
+      rexBin,
+      [
+        "#!/bin/sh",
+        `printf '%s\\n' "$*" >> ${JSON.stringify(callsFile)}`,
+        'if [ "$1" = "split" ]; then',
+        '  printf \'{"anchor_id":"block:caller","block_ids":["block:child"]}\\n\'',
+        "  exit 0",
+        "fi",
+        'if [ "$1" = "wait" ]; then',
+        "  sleep 10",
+        "  exit 0",
+        "fi",
+        "exit 0",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const host = detectManagedHost(
+      {
+        REX_BLOCK: "block:caller",
+        REX_BIN_DIR: binDir,
+        PATH: "/nonexistent",
+      },
+      new SubagentProcessRegistry(),
+      2,
+    );
+    expect(host.kind).toBe("rex");
+    const dir = tempDir("managed-rex-block-only-work-");
+    const proc = await host.launch(request(dir, { readBootPid: () => undefined }));
+    expect(proc.placement).toEqual({
+      kind: "rex",
+      sessionId: "block:caller",
+      blockId: "block:child",
+    });
+    await host.focus(proc.placement);
+    await proc.terminate();
+    const lines = fs.readFileSync(callsFile, "utf8").trim().split("\n");
+    expect(lines.some((line) => line.startsWith("split -s block:caller -b block:caller"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("focus -s block:caller block:child"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("block close -s block:caller block:child"))).toBe(true);
   });
 
   test("parses Rex's stderr diagnostic", () => {

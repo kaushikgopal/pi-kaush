@@ -70,9 +70,10 @@ export function detectManagedHost(
       forwardEnv,
     });
   }
-  const rexSession = env.REX_SESSION?.trim();
+  // Rex 1.0.1+ sets REX_BLOCK without REX_SESSION; a block ID also scopes `-s`.
   const rexBlock = env.REX_BLOCK?.trim();
-  const rexBin = rexSession && rexBlock ? rexExecutable(env) : undefined;
+  const rexSession = env.REX_SESSION?.trim() || rexBlock;
+  const rexBin = rexBlock ? rexExecutable(env) : undefined;
   if (rexSession && rexBlock && rexBin) {
     return createRexHost({
       sessionId: rexSession,
