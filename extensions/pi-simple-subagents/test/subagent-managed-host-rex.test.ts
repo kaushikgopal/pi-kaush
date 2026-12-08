@@ -495,7 +495,9 @@ describe("rex host", () => {
     );
     expect(host.kind).toBe("rex");
     const dir = tempDir("managed-rex-block-only-work-");
-    const proc = await host.launch(request(dir, { readBootPid: () => undefined }));
+    const proc = await host.launch(
+      request(dir, { readBootPid: () => undefined }),
+    );
     expect(proc.placement).toEqual({
       kind: "rex",
       sessionId: "block:caller",
@@ -504,9 +506,21 @@ describe("rex host", () => {
     await host.focus(proc.placement);
     await proc.terminate();
     const lines = fs.readFileSync(callsFile, "utf8").trim().split("\n");
-    expect(lines.some((line) => line.startsWith("split -s block:caller -b block:caller"))).toBe(true);
-    expect(lines.some((line) => line.startsWith("focus -s block:caller block:child"))).toBe(true);
-    expect(lines.some((line) => line.startsWith("block close -s block:caller block:child"))).toBe(true);
+    expect(
+      lines.some((line) =>
+        line.startsWith("split -s block:caller -b block:caller"),
+      ),
+    ).toBe(true);
+    expect(
+      lines.some((line) =>
+        line.startsWith("focus -s block:caller block:child"),
+      ),
+    ).toBe(true);
+    expect(
+      lines.some((line) =>
+        line.startsWith("block close -s block:caller block:child"),
+      ),
+    ).toBe(true);
   });
 
   test("parses Rex's stderr diagnostic", () => {
