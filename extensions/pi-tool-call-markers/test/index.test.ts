@@ -284,7 +284,7 @@ describe("tool-call-markers grouping", () => {
       ["ffgrep", "needle", "○"],
       ["find", "config.json", "○"],
       ["fffind", "config.json", "○"],
-      ["ls", "src", "≡"],
+      ["ls", "src", "▤"],
       ["web_search", "query", "↗"],
       ["fetch_content", "https://example.com", "↗"],
       ["get_search_content", "page 0", "↗"],
@@ -834,6 +834,31 @@ describe("tool-call-markers grouping", () => {
     expect(renderPlain(chat)).not.toContain("→");
   });
 
+  test("labels searches, writes, and listings from their arguments", () => {
+    const chat = new MockContainer();
+    const rows: Array<[string, Record<string, unknown>, string]> = [
+      ["ffgrep", { pattern: "codemode" }, 'ffgrep "codemode"'],
+      ["grep", { pattern: "export", path: "src" }, 'grep "export" in src'],
+      ["fffind", { pattern: "*.ts", path: "." }, 'fffind "*.ts"'],
+      ["write", { path: "tmp.txt", content: "line 1\nline 2\n" }, "tmp.txt"],
+    ];
+    for (const [tool, args] of rows) {
+      const row = new MockToolExecutionComponent(tool, "scraped label");
+      row.args = args;
+      row.updateResult({ isError: false, output: "a\nb" });
+      chat.addChild(row);
+    }
+    const ls = new MockToolExecutionComponent("ls", ".");
+    ls.updateResult({ isError: false, output: "a\nb\nc" });
+    chat.addChild(ls);
+
+    const output = renderPlain(chat);
+    for (const [, , label] of rows) expect(output).toContain(label);
+    expect(output).toContain("▏+ tmp.txt → 2 lines");
+    expect(output).not.toContain("line 1");
+    expect(output).toContain("▏▤ . → 3 entries");
+  });
+
   test("uses structured search counts and handles empty results", () => {
     const chat = new MockContainer();
     const matches = new MockToolExecutionComponent("ffgrep", "needle");
@@ -1302,13 +1327,13 @@ describe("tool-call-markers grouping", () => {
     chat.addChild(row);
 
     const running = renderPlain(chat);
-    expect(running).toContain("▏$ npm test … · 2.0s");
+    expect(running).toContain("▏$ npm test … 2.0s");
     expect(running.match(/▏/g)).toHaveLength(1);
 
     row.rendererState.endedAt = (row.rendererState.startedAt ?? 0) + 2400;
     row.updateResult({ isError: false, output: "ok" });
     const output = renderPlain(chat);
-    expect(output).toContain("▏$ npm test → done · 2.4s");
+    expect(output).toContain("▏$ npm test → 2.4s");
   });
 
   test("keeps in-progress rows and settled rows at the same height", () => {

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Make collapsed rows read the same across tools: searches show
+  `ffgrep "pattern" in path`, as codemode call lines do; bash tails read
+  `→ 2.4s` and `… 1.3s`, leaving out durations under 0.1s; writes show only
+  their path; `ls` counts entries and takes its own `▤` glyph instead of
+  sharing `≡` with prompt templates; files inside a skill directory read as
+  `§ writing-code › references/x.md`.
+
 - Collapsed codemode rows read `¢ N calls [pwd, git ×2, ffgrep] → 0.1s`:
   short call names with repeat counts, failed names red and running names
   yellow, then `n/m failed` or the script error. A script with one call

@@ -1115,7 +1115,7 @@ describe("tool-call-markers with Pi's real renderer", () => {
 
     const header = visible[0]!;
     const plain = header.replace(ANSI_RE, "");
-    expect(plain).toContain("… · 2.0s");
+    expect(plain).toContain("… 2.0s");
     expect(plain).not.toContain("partial output line");
     expect(plain.trimEnd().length).toBeLessThanOrEqual(50);
 
@@ -1735,9 +1735,7 @@ describe("tool-call-markers with Pi's real renderer", () => {
     );
     expect(output).toContain("▏≡ custom-templates/review.md");
     expect(output).toContain("▏● custom-templates/extension.ts");
-    expect(output).toContain(
-      "▏● /home/user/.agents/skills/writing-prose/references/style.md",
-    );
+    expect(output).toContain("▏§ writing-prose › references/style.md");
     expect(output).toContain("▏$ npm test");
 
     for (const row of [skill, prompt, ordinary, reference, bash])
@@ -1753,7 +1751,7 @@ describe("tool-call-markers with Pi's real renderer", () => {
     }
     skill.setExpanded(true);
     expect(renderPlain(chat)).toContain("FULL output");
-    expect(renderPlain(chat)).not.toContain("▏§");
+    expect(renderPlain(chat)).not.toContain("▏§ /home/user/.agents/skills");
   });
 
   test.each([

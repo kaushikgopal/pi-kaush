@@ -52,7 +52,7 @@ const TOOL_CALL_GLYPHS: ReadonlyMap<string, string> = new Map([
   ["ffgrep", "○"],
   ["find", "○"],
   ["fffind", "○"],
-  ["ls", "≡"],
+  ["ls", "▤"],
   ["web_search", "↗"],
   ["fetch_content", "↗"],
   ["get_search_content", "↗"],
@@ -500,6 +500,8 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+// Durations under a tenth of a second round to 0.0s and say nothing, so
+// they are left out.
 function bashDurationText(row: ToolExecutionRow): string | undefined {
   const startedAt = row.rendererState?.startedAt;
   const endedAt = row.rendererState?.endedAt;
@@ -510,7 +512,8 @@ function bashDurationText(row: ToolExecutionRow): string | undefined {
     !Number.isFinite(endedAt)
   )
     return undefined;
-  return formatDuration(Math.max(0, endedAt - startedAt));
+  const ms = Math.max(0, endedAt - startedAt);
+  return ms < 50 ? undefined : formatDuration(ms);
 }
 
 function liveElapsedText(row: ToolExecutionRow): string | undefined {
@@ -697,10 +700,8 @@ function outcomeSummary(row: ToolExecutionRow): string | undefined {
 
   const text = resultText(row);
   switch (row.toolName) {
-    case "bash": {
-      const duration = bashDurationText(row);
-      return duration ? `done · ${duration}` : "done";
-    }
+    case "bash":
+      return bashDurationText(row) ?? "done";
     case "read": {
       const lines = readLineCount(row, text);
       return `${lines} ${lines === 1 ? "line" : "lines"}`;
@@ -720,10 +721,13 @@ function outcomeSummary(row: ToolExecutionRow): string | undefined {
     case "grep":
     case "ffgrep":
     case "find":
-    case "fffind":
-    case "ls": {
+    case "fffind": {
       const results = resultCount(row, text);
       return `${results} ${results === 1 ? "result" : "results"}`;
+    }
+    case "ls": {
+      const entries = resultCount(row, text);
+      return `${entries} ${entries === 1 ? "entry" : "entries"}`;
     }
     default:
       return undefined;
@@ -880,7 +884,7 @@ const SELF_NAMING_GLYPHS: ReadonlyMap<string, string> = new Map([
   ["read", "●"],
   ["write", "+"],
   ["edit", "±"],
-  ["ls", "≡"],
+  ["ls", "▤"],
 ]);
 
 type CodemodeView = "line" | "lines";
@@ -1186,7 +1190,8 @@ function readGlyph(
   if (typeof path !== "string") return "●";
   const localPath = path.startsWith("@") ? path.slice(1) : path;
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(localPath)) return "●";
-  if (/(?:^|[/\\])SKILL\.md$/.test(localPath)) return "§";
+  if (/(?:^|[/\\])SKILL\.md$/.test(localPath) || skillFileLabel(localPath))
+    return "§";
   return state.promptPaths.has(resourcePath(path, state.cwd)) ? "≡" : "●";
 }
 
@@ -1215,9 +1220,11 @@ function collapsedSeam(
   // line, which already drops its heading token.
   const selfRendered = row.getRenderShell?.() === "self";
   // Codemode rows that name no tools show their options, or fall through
-  // to the ordinary summary paths.
+  // to the ordinary summary paths. Search, write, and skill-file rows build
+  // their labels from the call's arguments.
   const source =
     codemodeCallLabel(row) ??
+    argsCallLabel(row) ??
     (selfRendered
       ? selfRenderedCallLabel(row)
       : renderedCallSummary(row, budget, theme));
@@ -1234,6 +1241,31 @@ function collapsedSeam(
     anchor,
     content: fgCollapsed(theme, color, text || "(no arguments)"),
   };
+}
+
+// `ffgrep "needle"` for searches, matching codemode call lines; the path
+// alone for writes, whose content preview says nothing a line count does
+// not; and `writing-code › references/x.md` for files inside a skill.
+function argsCallLabel(row: ToolExecutionRow): string | undefined {
+  if (!isRecord(row.args)) return undefined;
+  const { pattern, path } = row.args;
+  const name = row.toolName ?? "";
+  if (SEARCH_TOOLS.has(name) && typeof pattern === "string" && pattern) {
+    const scope =
+      typeof path === "string" && path && path !== "." ? ` in ${path}` : "";
+    return `${name} "${pattern}"${scope}`;
+  }
+  if (name === "write" && typeof path === "string" && path) return path;
+  if (name === "read" && typeof path === "string") return skillFileLabel(path);
+  return undefined;
+}
+
+// A file under a `skills/<name>/` directory, other than SKILL.md itself,
+// reads as `<name> › <rest>`.
+function skillFileLabel(path: string): string | undefined {
+  const match = /(?:^|[/\\])skills[/\\]([^/\\]+)[/\\](.+)$/.exec(path);
+  if (!match || /^SKILL\.md$/.test(match[2] ?? "")) return undefined;
+  return `${match[1]} › ${match[2]}`;
 }
 
 // Drops the leading token an anchor now stands for, with whichever separator
@@ -1267,7 +1299,7 @@ function collapsedOutcome(
   }
   if (isPendingRow(row)) {
     const elapsed = liveElapsedText(row);
-    return theme.fg("warning", elapsed ? `… · ${elapsed}` : "…");
+    return theme.fg("warning", elapsed ? `… ${elapsed}` : "…");
   }
   if (row.getRenderShell?.() === "self") {
     const editStat = renderedEditDiffStat(row);

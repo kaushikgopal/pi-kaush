@@ -18,7 +18,7 @@ Collapsed tool rows use semantic theme colors with no gear, background fill, box
   ▏§ writing-prose/SKILL.md           42 lines
   ▏≡ .pi/prompts/review.md            18 lines
   ▏● src/a.ts                         42 lines
-  ▏$ npm test → done
+  ▏$ npm test → 2.4s
 ```
 
 - **Two-column outer inset.** Tool markers and image output align with an inset conversation surface. Very narrow terminals reduce the decoration before useful content.
@@ -38,17 +38,18 @@ Collapsed tool rows use semantic theme colors with no gear, background fill, box
 | --------------------------------------------------- | ----- |
 | `read` a local `SKILL.md`                           | `§`   |
 | `read` a registered Pi prompt template              | `≡`   |
+| `read` a file inside a skill directory              | `§`   |
 | `read` any other resource                           | `●`   |
 | `bash`                                              | `$`   |
 | `write`                                             | `+`   |
 | `edit`                                              | `±`   |
 | `grep`, `ffgrep`, `find`, `fffind`                  | `○`   |
-| `ls`                                                | `≡`   |
+| `ls`                                                | `▤`   |
 | `web_search`, `fetch_content`, `get_search_content` | `↗`  |
 | `codemode`                                          | `¢`   |
 | Unmapped tools                                      | `*`   |
 
-Pi prompt templates are matched against the templates registered at session start, including files outside the usual prompt directories. Other skill files and unregistered templates keep the `●` read marker. These markers do not change submitted prompts or slash commands.
+Pi prompt templates are matched against the templates registered at session start, including files outside the usual prompt directories. Other files inside a skill directory read as `§ <skill> › <path>`; unregistered templates keep the `●` read marker. These markers do not change submitted prompts or slash commands.
 
 Subagent calls use the `▏` rail without a glyph. Recognized question calls use the submitted-prompt shell instead of a tool-call glyph.
 
