@@ -1211,6 +1211,57 @@ describe("tool-call-markers with Pi's real renderer", () => {
     expect(output).not.toContain("lint passed");
   });
 
+  function isExpanded(row: ToolExecutionComponent): boolean {
+    return (row as unknown as { expanded: boolean }).expanded;
+  }
+
+  function clickAt(component: Container, y: number, x: number, width: number) {
+    const height = component.render(width).length;
+    return component.handleMouse({
+      type: "click",
+      button: "left",
+      x,
+      y,
+      screenX: x,
+      screenY: y,
+      width,
+      height,
+      shift: false,
+      alt: false,
+      ctrl: false,
+    });
+  }
+
+  test("a click anywhere inside an expanded row collapses it", () => {
+    const width = 40;
+    const expandedRow = () => {
+      const row = createBashRow("ls");
+      settle(row, "line1\nline2");
+      row.setExpanded(true);
+      const chat = new Container();
+      chat.addChild(row);
+      return { row, chat };
+    };
+    const { chat: probe } = expandedRow();
+    const height = probe.render(width).length;
+    expect(height).toBeGreaterThan(3);
+    // Every row below the leading spacer, including the box's padding
+    // columns and padding lines, collapses the row.
+    for (let y = 1; y < height; y++) {
+      for (const x of [0, 1, 20, width - 1]) {
+        const { row, chat } = expandedRow();
+        chat.render(width);
+        clickAt(chat, y, x, width);
+        expect(isExpanded(row), `y=${y} x=${x}`).toBe(false);
+      }
+    }
+    // The spacer line above the row is the gap between rows.
+    const { row, chat } = expandedRow();
+    chat.render(width);
+    clickAt(chat, 0, 5, width);
+    expect(isExpanded(row)).toBe(true);
+  });
+
   test("routes grouped mouse clicks to the matching row before and after resize", () => {
     const chat = new Container();
     const first = createBashRow("npm test");

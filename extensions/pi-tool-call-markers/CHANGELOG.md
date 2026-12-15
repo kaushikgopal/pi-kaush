@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix clicks on an expanded tool row that missed Pi's content area (padding
+  columns and blank lines) and left the row expanded.
+
 - Add a blank line between a collapsed tool-call header and image-result
   text, including codemode’s “Script completed” status. Keep image-only
   spacing, the two-column inset, and native expanded rendering unchanged.

@@ -1821,22 +1821,44 @@ function installPresentationPatch(): PresentationPatchState | undefined {
         this: ToolExecutionRow,
         event: unknown,
       ): unknown {
-        const mouseEvent = event as { type?: unknown; button?: unknown };
+        const mouseEvent = event as {
+          type?: unknown;
+          button?: unknown;
+          y?: unknown;
+        };
         if (state.disabled) {
           return state.originalHandleMouse?.call(this, event);
         }
+        const leftClick =
+          mouseEvent?.type === "click" && mouseEvent.button === "left";
         if (
           state.theme &&
           this.expanded === false &&
           !!this.result &&
-          mouseEvent?.type === "click" &&
-          mouseEvent.button === "left" &&
+          leftClick &&
           typeof this.setExpanded === "function"
         ) {
           this.setExpanded(true);
           return { handled: true };
         }
-        return state.originalHandleMouse?.call(this, event);
+        const handled = state.originalHandleMouse?.call(this, event);
+        if (handled) return handled;
+        // Pi only toggles clicks that land on an expanded row's content, so
+        // its padding columns and blank lines ignored the click. Any other
+        // left click inside the row, below its leading spacer, collapses it.
+        if (
+          state.theme &&
+          this.expanded === true &&
+          !!this.result &&
+          leftClick &&
+          typeof mouseEvent.y === "number" &&
+          mouseEvent.y > 0 &&
+          typeof this.setExpanded === "function"
+        ) {
+          this.setExpanded(false);
+          return { handled: true };
+        }
+        return handled;
       };
       if (!retiredMouse) proto.handleMouse = patchedHandleMouse;
     }
