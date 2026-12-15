@@ -195,6 +195,7 @@ const { default: toolCallMarkers } = await import("../src/index.ts");
 
 const COLLAPSE_PARALLEL_ENV = "PI_TOOL_CALL_MARKERS_COLLAPSE_PARALLEL";
 const EXPANDED_TOOLS_ENV = "PI_ALWAYS_EXPANDED_TOOL_CALL_MARKERS";
+const CODEMODE_VIEW_ENV = "PI_TOOL_CALL_MARKERS_CODEMODE";
 const originalCollapseParallel = process.env[COLLAPSE_PARALLEL_ENV];
 
 const sessionHandlers: Array<(event: unknown, ctx: unknown) => void> = [];
@@ -247,7 +248,15 @@ function reinstallWithCollapseParallel(value: string): void {
   install();
 }
 
+function reinstallWithCodemodeView(value: string): void {
+  for (const handler of shutdownHandlers.splice(0)) handler();
+  sessionHandlers.length = 0;
+  process.env[CODEMODE_VIEW_ENV] = value;
+  install();
+}
+
 beforeEach(() => {
+  delete process.env[CODEMODE_VIEW_ENV];
   sessionHandlers.length = 0;
   shutdownHandlers.length = 0;
   delete process.env[COLLAPSE_PARALLEL_ENV];
@@ -258,6 +267,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const handler of shutdownHandlers) handler();
   delete process.env[EXPANDED_TOOLS_ENV];
+  delete process.env[CODEMODE_VIEW_ENV];
   if (originalCollapseParallel === undefined)
     delete process.env[COLLAPSE_PARALLEL_ENV];
   else process.env[COLLAPSE_PARALLEL_ENV] = originalCollapseParallel;
@@ -291,7 +301,7 @@ describe("tool-call-markers grouping", () => {
     expect(output).toContain("▏* prototype property");
   });
 
-  test("codemode rows show the script's @options params", () => {
+  test("codemode rows show the script's @options as readable units", () => {
     const chat = new MockContainer();
     const row = succeeded("codemode", "ignored");
     row.args = {
@@ -300,9 +310,7 @@ describe("tool-call-markers grouping", () => {
     chat.addChild(row);
 
     const output = renderPlain(chat);
-    expect(output).toContain(
-      '▏¢ "max_output_tokens": 2500, "timeout_ms": 120000',
-    );
+    expect(output).toContain("▏¢ max 2.5k tokens · timeout 2m");
     expect(output).not.toContain("const total = 1;");
   });
 
@@ -323,170 +331,157 @@ describe("tool-call-markers grouping", () => {
     expect(output).toContain('▏¢ {"code":"// @options:');
   });
 
-  test("codemode rows pair nested calls with the options params", () => {
-    const chat = new MockContainer();
-    const row = succeeded("codemode", "");
-    row.args = {
-      code: '// @options: {"max_output_tokens": 2500, "timeout_ms": 120000}\nconst a = await tools.read({ path: "a.md" });',
-    };
-    row.updateResult({
-      isError: false,
-      output: "result:script",
-      details: {
-        calls: [{ name: "read" }, { name: "read" }, { name: "fffind" }],
+  function codemodeRow(
+    code: string,
+    calls: unknown[],
+    options: { partial?: boolean; isError?: boolean; output?: string } = {},
+  ): MockToolExecutionComponent {
+    const row = new MockToolExecutionComponent("codemode", "");
+    row.args = { code };
+    row.updateResult(
+      {
+        isError: options.isError ?? false,
+        output: options.output ?? "result:script",
+        details: { calls },
       },
-    });
-    chat.addChild(row);
+      options.partial ?? false,
+    );
+    return row;
+  }
 
-    const output = renderPlain(chat);
-    expect(output).toContain(
-      '▏¢ read ×2, fffind ×1 · "max_output_tokens": 2500, "timeout_ms": 120000',
+  const THREE_SITES =
+    'await tools.bash({ command: "pwd" }); await tools.bash({ command: "git status --short" }); await tools.ffgrep({ pattern: "codemode" });';
+
+  test("codemode headers count calls and list their short names", () => {
+    const chat = new MockContainer();
+    chat.addChild(
+      codemodeRow('// @options: {"timeout_ms": 10000}\n' + THREE_SITES, [
+        { name: "bash", args: '{"command":"pwd"}', status: "ok" },
+        { name: "bash", args: '{"command":"git status"}', status: "ok" },
+        { name: "bash", args: '{"command":"git log -1"}', status: "ok" },
+        { name: "ffgrep", args: '{"pattern":"codemode"}', status: "ok" },
+      ]),
+    );
+    expect(renderPlain(chat)).toBe(
+      "  ▏¢ 4 calls [pwd, git ×2, ffgrep] · timeout 10s → done",
     );
   });
 
-  test("live codemode rows show streamed calls while running", () => {
+  test("codemode headers report running calls and failures", () => {
     const chat = new MockContainer();
-    const row = new MockToolExecutionComponent("codemode", "");
-    row.args = { code: "const a = await tools.bash({ command: 'ls' });" };
-    row.updateResult(
-      {
-        isError: false,
-        output: "",
-        details: {
-          calls: [{ name: "bash", status: "running" }],
+    chat.addChild(
+      codemodeRow(
+        THREE_SITES,
+        [
+          { name: "bash", args: '{"command":"pwd"}', status: "ok" },
+          { name: "bash", args: '{"command":"npm test"}', status: "running" },
+        ],
+        { partial: true },
+      ),
+    );
+    chat.addChild(
+      codemodeRow(THREE_SITES, [
+        { name: "bash", args: '{"command":"ls"}', status: "ok" },
+        {
+          name: "bash",
+          args: '{"command":"npm test"}',
+          status: "error",
+          error: "exit 1",
         },
-      },
-      true,
+        { name: "read", args: '{"path":"a.ts"}', status: "cancelled" },
+      ]),
     );
-    chat.addChild(row);
-
     const output = renderPlain(chat);
-    expect(output).toContain("▏¢ bash ×1 …");
+    expect(output).toContain("▏¢ 2 calls [pwd, npm] … 1 running");
+    expect(output).toContain("▏¢ 3 calls [ls, npm, read] → 1/3 failed");
   });
 
-  test("codemode rows show the total bash count once with distinct command previews", () => {
+  test("failed scripts end with the script error", () => {
     const chat = new MockContainer();
-    const row = succeeded("codemode", "");
-    row.updateResult({
-      isError: false,
-      output: "result:script",
-      details: {
-        calls: [
-          {
-            name: "bash",
-            args: JSON.stringify({ command: "npm test", timeout: 10 }),
-          },
-          {
-            name: "bash",
-            args: JSON.stringify({ command: "git status --short" }),
-          },
-          {
-            name: "bash",
-            args: JSON.stringify({ command: "npm test", timeout: 10 }),
-          },
-          { name: "read" },
+    chat.addChild(
+      codemodeRow(
+        THREE_SITES,
+        [
+          { name: "read", args: '{"path":"a.ts"}', status: "ok" },
+          { name: "read", args: '{"path":"b.ts"}', status: "ok" },
         ],
-      },
-    });
-    chat.addChild(row);
-    expect(renderPlain(chat)).toContain(
-      "▏¢ bash ×3 npm test, bash git status --short, read ×1",
+        {
+          isError: true,
+          output:
+            "Script failed\nWall time 0.1 seconds\nOutput:\n\nScript error:\nTypeError: x is not a function\n\nTool calls made",
+        },
+      ),
     );
-  });
-
-  test("codemode pairs the total bash count with each distinct command", () => {
-    const chat = new MockContainer();
-    const row = succeeded("codemode", "");
-    row.updateResult({
-      isError: false,
-      output: "result:script",
-      details: {
-        calls: [
-          {
-            name: "bash",
-            args: JSON.stringify({ command: "git status --short" }),
-          },
-          { name: "read" },
-          { name: "bash", args: JSON.stringify({ command: "npm test" }) },
-          { name: "read" },
-        ],
-      },
-    });
-    chat.addChild(row);
     expect(renderPlain(chat)).toContain(
-      "▏¢ bash ×2 git status --short, read ×2, bash npm test",
+      "▏¢ 2 calls [read ×2] → ✗ TypeError: x is not a function",
     );
   });
 
   test.each([
     [
+      "bash",
       JSON.stringify({ timeout: 10, command: 'printf "hello"\nls' }),
-      'printf "hello" ls',
+      '$ printf "hello" ls',
     ],
     [
+      "bash",
       '{"command":"cat README.md; printf \\"hello\\"; cat long...',
-      'cat README.md; printf "hello"; cat long…',
+      '$ cat README.md; printf "hello"; cat long…',
     ],
-    ['{"command":"ls\\...', "ls…"],
-    ['{"command":"ls\\u00...', "ls…"],
-    ['{"command":"ls","other":"long...', "ls"],
+    ["bash", '{"command":"ls\\...', "$ ls…"],
+    ["bash", '{"command":"ls\\u00...', "$ ls…"],
+    ["bash", '{"command":"ls","other":"long...', "$ ls"],
+    ["bash", '{"timeout":5,"command":"ls -la...', "$ ls -la…"],
     [
+      "bash",
       JSON.stringify({ command: "echo \u001b[31mred\u001b[0m\r\nls" }),
-      "echo red  ls",
+      "$ echo red  ls",
     ],
+    ["bash", undefined, "$"],
+    ["bash", "not JSON", "$"],
+    ["bash", '{"command":42}', "$"],
+    ["read", '{"path":"src/a.ts"}', "● src/a.ts"],
+    ["ffgrep", '{"pattern":"codemode","path":"src/"}', '○ ffgrep "codemode"'],
+    ["fffind", '{"pattern":"cfg"}', '○ fffind "cfg"'],
+    ["web_search", '{"query":"pi codemode"}', "↗ web_search pi codemode"],
+    ["custom", '{"limit":3,"name":"first string"}', "* custom first string"],
   ])(
-    "codemode decodes complete and truncated command previews: %s",
-    (args, command) => {
+    "single-call codemode rows show the call itself: %s %s",
+    (name, args, label) => {
       const chat = new MockContainer();
-      const row = succeeded("codemode", "");
-      row.updateResult({
-        isError: false,
-        output: "result:script",
-        details: { calls: [{ name: "bash", args }] },
-      });
-      chat.addChild(row);
-      expect(renderPlain(chat)).toContain("▏¢ bash ×1 " + command);
+      chat.addChild(
+        codemodeRow(`await tools.${name}({});`, [{ name, args, status: "ok" }]),
+      );
+      expect(renderPlain(chat)).toBe(`  ▏¢ ${label} → done`);
     },
   );
 
-  test.each([
-    undefined,
-    null,
-    {},
-    "not JSON",
-    '{"command":',
-    '{"command":42}',
-    "{}",
-  ])(
-    "codemode keeps the tool-name fallback for unavailable commands: %s",
-    (args) => {
-      const chat = new MockContainer();
-      const row = succeeded("codemode", "");
-      row.updateResult({
-        isError: false,
-        output: "result:script",
-        details: { calls: [{ name: "bash", args }] },
-      });
-      chat.addChild(row);
-      expect(renderPlain(chat)).toContain("▏¢ bash ×1");
-      expect(renderPlain(chat)).not.toContain("▏¢ bash ×1 {");
-    },
-  );
-
-  test("codemode command previews update live and stay width-safe", () => {
+  test("single-call codemode rows show a failed call's error", () => {
     const chat = new MockContainer();
-    const row = new MockToolExecutionComponent("codemode", "");
+    chat.addChild(
+      codemodeRow("await tools.read({});", [
+        {
+          name: "read",
+          args: '{"path":"nope.ts"}',
+          status: "error",
+          error: "ENOENT: missing\nstack",
+        },
+      ]),
+    );
+    expect(renderPlain(chat)).toBe("  ▏¢ ● nope.ts → ✗ ENOENT: missing");
+  });
+
+  test("codemode rows update live and stay width-safe", () => {
+    const chat = new MockContainer();
     const args = JSON.stringify({ command: "npm test" });
-    row.updateResult(
-      {
-        isError: false,
-        output: "",
-        details: { calls: [{ name: "bash", args, status: "running" }] },
-      },
-      true,
+    const row = codemodeRow(
+      "await tools.bash({});",
+      [{ name: "bash", args, status: "running" }],
+      { partial: true },
     );
     chat.addChild(row);
-    expect(renderPlain(chat)).toContain("▏¢ bash ×1 npm test …");
+    expect(renderPlain(chat)).toBe("  ▏¢ ⋯ $ npm test …");
+    row.args = { code: THREE_SITES };
     row.updateResult({
       isError: false,
       output: "result:script",
@@ -496,18 +491,128 @@ describe("tool-call-markers grouping", () => {
           {
             name: "bash",
             args: JSON.stringify({ command: "echo 界".repeat(50) }),
+            status: "error",
+            error: "boom ".repeat(40),
           },
         ],
       },
     });
-    expect(renderPlain(chat)).toContain("▏¢ bash ×2 npm test, bash echo");
-    for (const width of [8, 20, 40]) {
-      for (const line of chat.render(width))
-        expect(stripAnsi(line).length).toBeLessThanOrEqual(width);
+    expect(renderPlain(chat)).toContain("▏¢ 2 calls [npm, echo]");
+    for (const env of ["", "lines"]) {
+      reinstallWithCodemodeView(env);
+      row.updateDisplay();
+      for (const width of [8, 20, 40]) {
+        for (const line of chat.render(width))
+          expect(stripAnsi(line).length).toBeLessThanOrEqual(width);
+      }
     }
     row.setExpanded(true);
     expect(renderPlain(chat)).toContain("result:script");
     expect(renderPlain(chat)).not.toContain("▏¢");
+  });
+
+  describe("codemode lines view", () => {
+    test("reserves one line per call site before any call runs", () => {
+      reinstallWithCodemodeView("lines");
+      const chat = new MockContainer();
+      chat.addChild(codemodeRow(THREE_SITES, [], { partial: true }));
+      expect(renderPlain(chat).split("\n")).toEqual([
+        "  ▏¢ 0 calls …",
+        "  ▏  $ bash",
+        "  ▏  $ bash",
+        "  ▏  ○ ffgrep",
+      ]);
+    });
+
+    test("keeps one height from running to settled", () => {
+      reinstallWithCodemodeView("lines");
+      const chat = new MockContainer();
+      const row = codemodeRow(THREE_SITES, [], { partial: true });
+      chat.addChild(row);
+      const heights = [chat.render(100).length];
+      const states: Array<[unknown[], boolean]> = [
+        [
+          [
+            { name: "bash", args: '{"command":"pwd"}', status: "ok" },
+            { name: "bash", args: '{"command":"npm test"}', status: "running" },
+          ],
+          true,
+        ],
+        [
+          [
+            { name: "bash", args: '{"command":"pwd"}', status: "ok" },
+            {
+              name: "bash",
+              args: '{"command":"npm test"}',
+              status: "error",
+              error: "exit 1\nmore",
+            },
+            { name: "ffgrep", args: '{"pattern":"x"}', status: "ok" },
+          ],
+          false,
+        ],
+      ];
+      for (const [calls, partial] of states) {
+        row.updateResult(
+          { isError: false, output: "done", details: { calls } },
+          partial,
+        );
+        heights.push(chat.render(100).length);
+      }
+      expect(new Set(heights).size).toBe(1);
+      expect(renderPlain(chat).split("\n")).toEqual([
+        "  ▏¢ 3 calls [pwd, npm, ffgrep] → 1/3 failed",
+        "  ▏  $ pwd",
+        "  ▏  $ npm test → ✗ exit 1",
+        '  ▏  ○ ffgrep "x"',
+      ]);
+    });
+
+    test("summarizes calls past the reserve, failures first", () => {
+      reinstallWithCodemodeView("lines");
+      const chat = new MockContainer();
+      const calls = Array.from({ length: 10 }, (_, index) => ({
+        name: "read",
+        args: JSON.stringify({ path: `src/${index}.ts` }),
+        status: "ok",
+      }));
+      calls[6] = {
+        name: "read",
+        args: '{"path":"src/missing.ts"}',
+        status: "error",
+        error: "ENOENT",
+      } as never;
+      calls.push(
+        { name: "bash", args: '{"command":"git status"}', status: "ok" },
+        { name: "ffgrep", args: '{"pattern":"codemode"}', status: "ok" },
+      );
+      chat.addChild(codemodeRow(THREE_SITES, calls));
+      expect(renderPlain(chat).split("\n")).toEqual([
+        "  ▏¢ 12 calls [read ×10, git, ffgrep] → 1/12 failed",
+        "  ▏  ● src/0.ts",
+        "  ▏  ● src/missing.ts → ✗ ENOENT",
+        "  ▏  … +10 more: read ×8, git, ffgrep",
+      ]);
+    });
+
+    test("single-call-site scripts keep one line", () => {
+      reinstallWithCodemodeView("lines");
+      const chat = new MockContainer();
+      chat.addChild(
+        codemodeRow("await tools.ffgrep({});", [
+          { name: "ffgrep", args: '{"pattern":"codemode"}', status: "ok" },
+        ]),
+      );
+      expect(renderPlain(chat)).toBe('  ▏¢ ○ ffgrep "codemode" → done');
+    });
+
+    test("scripts without tool calls keep the one-line row", () => {
+      reinstallWithCodemodeView("lines");
+      const chat = new MockContainer();
+      chat.addChild(codemodeRow("return 1 + 1;", [], { output: "2" }));
+      expect(renderPlain(chat).split("\n")).toHaveLength(1);
+      expect(renderPlain(chat)).toContain("▏¢");
+    });
   });
 
   test("strips carriage returns and control bytes from collapsed rows", () => {

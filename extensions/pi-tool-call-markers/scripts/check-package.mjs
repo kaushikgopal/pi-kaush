@@ -16,6 +16,7 @@ const expected = [
   "README.md",
   "package.json",
   "src/bash-block.ts",
+  "src/codemode-calls.ts",
   "src/container-hooks.ts",
   "src/index.ts",
   "src/info-visibility-state.ts",

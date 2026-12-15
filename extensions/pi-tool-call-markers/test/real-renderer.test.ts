@@ -365,6 +365,9 @@ function renderPlain(container: Container, width = 100): string {
 }
 
 beforeEach(() => {
+  // The user's shell may opt into the codemode lines view; tests start from
+  // the default.
+  delete process.env.PI_TOOL_CALL_MARKERS_CODEMODE;
   sessionHandlers.length = 0;
   shutdownHandlers.length = 0;
   install();
@@ -418,7 +421,7 @@ describe("tool-call-markers with Pi's real renderer", () => {
       true,
     );
     expect(row.render(100).join("\n").replace(ANSI_RE, "")).toContain(
-      "▏¢ bash ×1 " + command,
+      "▏¢ ⋯ $ " + command,
     );
     row.updateResult({
       isError: false,
@@ -647,7 +650,7 @@ describe("tool-call-markers with Pi's real renderer", () => {
     for (const width of [24, 80]) {
       const rendered = row.render(width);
       const lines = rendered.map((line) => line.replace(ANSI_RE, "").trimEnd());
-      expect(lines[1]).toContain("▏¢ bash ×1");
+      expect(lines[1]).toContain("▏¢ $ render");
       expect(lines[2]).toBe("");
       expect(lines[3]).toBe("  Script completed");
       for (const line of rendered)
@@ -1260,6 +1263,67 @@ describe("tool-call-markers with Pi's real renderer", () => {
     chat.render(width);
     clickAt(chat, 0, 5, width);
     expect(isExpanded(row)).toBe(true);
+  });
+
+  test("clicking a codemode row steps one line, lines view, full view", () => {
+    const definition = {
+      name: "codemode",
+      label: "codemode",
+      description: "test codemode renderer",
+      parameters: { type: "object", properties: {} },
+      execute() {
+        throw new Error("not executed");
+      },
+      renderCall() {
+        return new Text("codemode FULL SCRIPT", 0, 0);
+      },
+      renderResult() {
+        return new Text("FULL RESULT", 0, 0);
+      },
+    };
+    const row = new ToolExecutionComponent(
+      "codemode",
+      "codemode-cycle",
+      {
+        code: 'await tools.bash({ command: "pwd" }); await tools.bash({ command: "ls" });',
+      },
+      {},
+      definition as never,
+      { requestRender() {} } as never,
+      process.cwd(),
+    );
+    row.updateResult({
+      isError: false,
+      content: [{ type: "text", text: "output" }],
+      details: {
+        calls: [
+          { name: "bash", args: '{"command":"pwd"}', status: "ok" },
+          { name: "bash", args: '{"command":"ls"}', status: "ok" },
+        ],
+      },
+    });
+    const chat = new Container();
+    chat.addChild(row);
+    const plain = () =>
+      chat
+        .render(80)
+        .map((line) => line.replace(ANSI_RE, "").trimEnd())
+        .filter(Boolean);
+
+    expect(plain()).toEqual(["  ▏¢ 2 calls [pwd, ls] → done"]);
+    clickAt(chat, 1, 5, 80);
+    expect(plain()).toEqual([
+      "  ▏¢ 2 calls [pwd, ls] → done",
+      "  ▏  $ pwd",
+      "  ▏  $ ls",
+    ]);
+    expect(isExpanded(row)).toBe(false);
+    clickAt(chat, 2, 5, 80);
+    expect(isExpanded(row)).toBe(true);
+    expect(plain().join("\n")).toContain("FULL RESULT");
+    clickAt(chat, 2, 5, 80);
+    expect(isExpanded(row)).toBe(false);
+    expect(plain()).toEqual(["  ▏¢ 2 calls [pwd, ls] → done"]);
   });
 
   test("routes grouped mouse clicks to the matching row before and after resize", () => {

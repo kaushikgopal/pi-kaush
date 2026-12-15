@@ -29,6 +29,14 @@ import {
 } from "./muted.ts";
 import { isQuestionToolCall, renderQuestionBlock } from "./question-block.ts";
 import { sanitizeInline } from "./sanitize.ts";
+import {
+  callSites,
+  formatOptions,
+  type NestedCall,
+  nameGroups,
+  nestedCalls,
+  planCallLines,
+} from "./codemode-calls.ts";
 
 const OUTER_INSET = 2;
 // Glyphless rows leave room for the glyph and its trailing space.
@@ -58,6 +66,8 @@ const GROUPING_PATCHED = Symbol.for("kg.pi.toolGrouping.v1");
 const ANSI_RE = /\u001b\[[0-9;]*m/g;
 const COLLAPSE_PARALLEL_ENV = "PI_TOOL_CALL_MARKERS_COLLAPSE_PARALLEL";
 const EXPANDED_TOOLS_ENV = "PI_ALWAYS_EXPANDED_TOOL_CALL_MARKERS";
+// `lines` switches collapsed codemode rows to the fixed-height lines view.
+const CODEMODE_VIEW_ENV = "PI_TOOL_CALL_MARKERS_CODEMODE";
 
 type ThemeLike = {
   bold(text: string): string;
@@ -97,6 +107,7 @@ type ToolExecutionRow = {
   getRenderShell?(): "default" | "self";
   getTextOutput?(): string;
   setExpanded?(expanded: boolean): void;
+  updateDisplay?(): void;
   handleMouse?(event: unknown): unknown;
 };
 
@@ -112,6 +123,10 @@ type PresentationPatchState = {
   promptPaths: ReadonlySet<string>;
   collapseParallel: boolean;
   expandedTools: ReadonlySet<string>;
+  // Whether collapsed codemode rows start in the lines view.
+  codemodeLines: boolean;
+  // Rows a click moved off their starting view; cleared once they expand.
+  codemodeViews: WeakMap<ToolExecutionRow, CodemodeView>;
   groupCache: WeakMap<ToolExecutionRow, GroupRenderCache>;
   collapsedCache: WeakMap<ToolExecutionRow, CollapsedRenderCache>;
   rowVersions: WeakMap<ToolExecutionRow, number>;
@@ -499,7 +514,7 @@ function bashDurationText(row: ToolExecutionRow): string | undefined {
 }
 
 function liveElapsedText(row: ToolExecutionRow): string | undefined {
-  if (row.toolName !== "bash") return undefined;
+  if (row.toolName !== "bash" && row.toolName !== "codemode") return undefined;
   const startedAt = row.rendererState?.startedAt;
   if (typeof startedAt !== "number" || !Number.isFinite(startedAt))
     return undefined;
@@ -846,17 +861,38 @@ function renderedCallSummary(
 }
 
 // Codemode carries its tunables in the script's first line —
-// `// @options: {"max_output_tokens": 2500, "timeout_ms": 120000}` — so a
-// collapsed row shows those params instead of a script preview. The
+// `// @options: {"max_output_tokens": 2500, "timeout_ms": 120000}`. The
 // prefix and first-line handling mirror pi-codemode's parseCodemodeSource;
-// anything absent or unparsable returns undefined so the row keeps the
-// ordinary summary paths.
+// anything absent or unparsable shows no options.
 const CODEMODE_OPTIONS_PREFIX = "// @options:";
+// The lines view reserves at most this many call lines.
+const CODEMODE_MAX_CALL_LINES = 3;
+const SEARCH_TOOLS: ReadonlySet<string> = new Set([
+  "grep",
+  "ffgrep",
+  "find",
+  "fffind",
+]);
+// Tools whose glyph identifies them on a call line; the rest keep their
+// name after the glyph.
+const SELF_NAMING_GLYPHS: ReadonlyMap<string, string> = new Map([
+  ["bash", "$"],
+  ["read", "●"],
+  ["write", "+"],
+  ["edit", "±"],
+  ["ls", "≡"],
+]);
+
+type CodemodeView = "line" | "lines";
+
+function codemodeScript(row: ToolExecutionRow): string {
+  const code = isRecord(row.args) ? row.args.code : undefined;
+  return typeof code === "string" ? code : "";
+}
 
 function codemodeOptionsLabel(row: ToolExecutionRow): string | undefined {
   if (row.toolName !== "codemode") return undefined;
-  const code = (row.args as { code?: unknown } | undefined)?.code;
-  if (typeof code !== "string") return undefined;
+  const code = codemodeScript(row);
   const newline = code.indexOf("\n");
   const head = newline === -1 ? code : code.slice(0, newline);
   const firstLine = head.replace(/\r$/, "").trimStart();
@@ -868,81 +904,255 @@ function codemodeOptionsLabel(row: ToolExecutionRow): string | undefined {
   } catch {
     return undefined;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    return undefined;
-  const params = Object.entries(parsed as Record<string, unknown>).map(
-    ([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`,
+  if (!isRecord(parsed)) return undefined;
+  return sanitizeInline(formatOptions(parsed)) || undefined;
+}
+
+// How many call lines the lines view reserves. The script text fixes it
+// before any call runs, so the block never changes height.
+function codemodeCallLineCount(row: ToolExecutionRow): number {
+  return Math.min(
+    CODEMODE_MAX_CALL_LINES,
+    callSites(codemodeScript(row)).length,
   );
-  return params.length > 0 ? params.join(", ") : undefined;
 }
 
-// Pi stores a JSON argument preview, capped at 200 characters. Long bash
-// commands can therefore end inside a JSON string. Decode only complete
-// escape sequences from a leading command field; never evaluate script text.
-function codemodeBashCommand(args: unknown): string | undefined {
-  if (typeof args !== "string") return undefined;
-  try {
-    const parsed: unknown = JSON.parse(args);
-    return isRecord(parsed) && typeof parsed.command === "string"
-      ? parsed.command
-      : undefined;
-  } catch {
-    if (!args.endsWith("...")) return undefined;
-    const prefix = args.slice(0, -3);
-    const match =
-      /^\{\s*"command"\s*:\s*"((?:[^"\\]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/.exec(
-        prefix,
+// A script with at most one call site draws one line in every view.
+function codemodeHasLinesView(row: ToolExecutionRow): boolean {
+  return row.toolName === "codemode" && codemodeCallLineCount(row) >= 2;
+}
+
+function codemodeView(
+  row: ToolExecutionRow,
+  state: PresentationPatchState,
+): CodemodeView {
+  return (
+    state.codemodeViews.get(row) ?? (state.codemodeLines ? "lines" : "line")
+  );
+}
+
+function codemodeCallGlyph(name: string): { glyph: string; named: boolean } {
+  const own = SELF_NAMING_GLYPHS.get(name);
+  if (own) return { glyph: own, named: false };
+  return { glyph: TOOL_CALL_GLYPHS.get(name) ?? "*", named: true };
+}
+
+function firstLineOf(text: string | undefined): string {
+  return (
+    (text ?? "")
+      .split(/\r\n|[\r\n]/)
+      .map((line) => sanitizeInline(line).trim())
+      .find((line) => line.length > 0) ?? ""
+  );
+}
+
+// `$ git status`, `● src/a.ts`, `○ ffgrep "codemode"`. A failure turns the
+// call red; with `withError` it ends in `→ ✗ <first error line>`, and
+// without it the row's tail carries the failure.
+function codemodeCallText(
+  call: NestedCall,
+  theme: ThemeLike,
+  withError: boolean,
+): string {
+  const { glyph, named } = codemodeCallGlyph(call.name);
+  const target = sanitizeInline(call.target).trim();
+  const shown = target && SEARCH_TOOLS.has(call.name) ? `"${target}"` : target;
+  const body = [named ? sanitizeInline(call.name) : "", shown]
+    .filter(Boolean)
+    .join(" ");
+  switch (call.status) {
+    case "error": {
+      const error = firstLineOf(call.error) || "failed";
+      return theme.fg(
+        "error",
+        `${glyph} ${body}`.trimEnd() + (withError ? ` → ✗ ${error}` : ""),
       );
-    if (!match) return undefined;
-    try {
-      const command: unknown = JSON.parse('"' + match[1] + '"');
-      const suffix = prefix[match[0].length] === '"' ? "" : "…";
-      return typeof command === "string" ? command + suffix : undefined;
-    } catch {
-      return undefined;
     }
+    case "running":
+      return (
+        theme.fg("warning", "⋯ ") +
+        fgCollapsed(theme, "muted", `${glyph} ${body}`.trimEnd())
+      );
+    case "cancelled":
+      return fgCollapsed(theme, "muted", `⊘ ${glyph} ${body}`.trimEnd());
+    case "ok":
+      return (
+        fgCollapsed(theme, "muted", glyph, true) +
+        fgCollapsed(theme, "muted", body ? ` ${body}` : "")
+      );
   }
 }
 
-// Show each tool's total count, including ×1, on its first preview.
-// Distinct previews remain visible; repeated previews take no extra space.
-function codemodeCallsSummary(row: ToolExecutionRow): string | undefined {
-  const calls = row.result?.details?.calls;
-  if (!Array.isArray(calls) || calls.length === 0) return undefined;
-  const counts = new Map<string, number>();
-  const labels = new Map<string, { name: string; preview: string }>();
-  for (const call of calls) {
-    if (!isRecord(call)) continue;
-    const name = call.name;
-    if (typeof name !== "string" || name.length === 0) continue;
-    const command =
-      name === "bash" ? codemodeBashCommand(call.args) : undefined;
-    const preview = command === undefined ? "" : sanitizeInline(command).trim();
-    const label = preview ? name + " " + preview : name;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-    labels.set(label, { name, preview });
-  }
-  if (counts.size === 0) return undefined;
-  const shown = new Set<string>();
-  return [...labels.values()]
-    .map(({ name, preview }) => {
-      const count = counts.get(name) ?? 1;
-      const heading = !shown.has(name) ? name + " ×" + count : name;
-      shown.add(name);
-      return preview ? heading + " " + preview : heading;
+// A reserved line whose call has not started names the tool of its call
+// site.
+function codemodePendingText(site: string, theme: ThemeLike): string {
+  const { glyph } = codemodeCallGlyph(site);
+  return fgCollapsed(theme, "muted", `${glyph} ${sanitizeInline(site)}`);
+}
+
+// `pwd, git ×2, ffgrep`: failed names red, running names yellow.
+function codemodeNamesText(
+  calls: readonly NestedCall[],
+  theme: ThemeLike,
+  color: string,
+): string {
+  return nameGroups(calls)
+    .map((group) => {
+      const label = sanitizeInline(
+        group.count > 1 ? `${group.name} ×${group.count}` : group.name,
+      );
+      if (group.status === "error") return theme.fg("error", label);
+      if (group.status === "running") return theme.fg("warning", label);
+      return fgCollapsed(theme, color, label);
     })
-    .join(", ");
+    .join(fgCollapsed(theme, color, ", "));
 }
 
-// Codemode's collapsed label pairs what the script did with how it ran:
-// `read ×2, fffind ×1 · "max_output_tokens": 2500`. Without either part the row
-// falls through to the ordinary summary paths.
+// `3 calls [pwd, git ×2] · timeout 10s`
+function codemodeHeaderText(
+  row: ToolExecutionRow,
+  calls: readonly NestedCall[],
+  theme: ThemeLike,
+  color: string,
+): string {
+  const count = `${calls.length} ${calls.length === 1 ? "call" : "calls"}`;
+  const names =
+    calls.length > 0
+      ? fgCollapsed(theme, color, " [") +
+        codemodeNamesText(calls, theme, color) +
+        fgCollapsed(theme, color, "]")
+      : "";
+  const options = codemodeOptionsLabel(row);
+  return (
+    fgCollapsed(theme, color, count) +
+    names +
+    (options ? fgCollapsed(theme, color, ` · ${options}`) : "")
+  );
+}
+
+// A failed script's result opens with a `Script failed` header; the error
+// itself follows a `Script error:` line.
+function codemodeScriptError(row: ToolExecutionRow): string | undefined {
+  const texts = (row.result?.content ?? []).flatMap((content) =>
+    typeof content.text === "string" ? [content.text] : [],
+  );
+  const text =
+    texts.length > 0 ? texts.join("\n") : (row.getTextOutput?.() ?? "");
+  const lines = text.split(/\r\n|[\r\n]/);
+  const marker = lines.lastIndexOf("Script error:");
+  if (marker === -1) return undefined;
+  return firstLineOf(lines.slice(marker + 1).join("\n")) || undefined;
+}
+
+// `… 2 running · 1.2s`, `→ 0.1s`, `→ 1/5 failed · 6.1s`, or the error of a
+// failed script or of a single-call script's call. Error tails take at
+// most half the budget so the call text keeps the rest.
+function codemodeTail(
+  row: ToolExecutionRow,
+  calls: readonly NestedCall[],
+  single: boolean,
+  budget: number,
+  theme: ThemeLike,
+): string {
+  const capped = (text: string) =>
+    capFailureTail(
+      theme.fg("error", text),
+      Math.max(3, Math.floor(budget / 2)),
+      theme,
+    );
+  if (rowHasFailed(row)) {
+    const error = codemodeScriptError(row);
+    return capped(
+      error ? `→ ✗ ${error}` : stripAnsi(renderedErrorOutcome(row, theme)),
+    );
+  }
+  if (isPendingRow(row)) {
+    const running = calls.filter((call) => call.status === "running").length;
+    const parts = [
+      running > 0 && !single ? `${running} running` : "",
+      liveElapsedText(row) ?? "",
+    ].filter(Boolean);
+    return theme.fg("warning", ["…", parts.join(" · ")].join(" ").trimEnd());
+  }
+  const duration = bashDurationText(row);
+  const failed = calls.filter((call) => call.status === "error");
+  if (failed.length > 0) {
+    const what =
+      single && failed[0]?.error
+        ? `✗ ${firstLineOf(failed[0].error)}`
+        : `${failed.length}/${calls.length} failed`;
+    return capped(`→ ${[what, duration].filter(Boolean).join(" · ")}`);
+  }
+  return fgCollapsed(theme, "toolOutput", `→ ${duration ?? "done"}`);
+}
+
+// A collapsed codemode row. A script with one call site and at most one
+// call is a single call line. Otherwise a header lists the calls, and the
+// lines view adds the reserved call lines below it: failures take the shown
+// lines first, and the last line summarizes calls past the reserve. Scripts
+// that name no tools keep the ordinary summary row.
+function codemodeRowLines(
+  row: ToolExecutionRow,
+  width: number,
+  theme: ThemeLike,
+  state: PresentationPatchState,
+): string[] | undefined {
+  if (row.toolName !== "codemode") return undefined;
+  const calls = nestedCalls(row.result?.details);
+  const sites = callSites(codemodeScript(row));
+  if (sites.length === 0 && calls.length === 0) return undefined;
+
+  const color = rowHasFailed(row) ? "error" : "muted";
+  const suffix = fgCollapsed(theme, color, "…");
+  const anchor = collapsedAnchor(theme, color, "¢");
+  const budget = Math.max(1, width - visibleWidth(anchor));
+  const lineCount = codemodeCallLineCount(row);
+  const headline = (content: string, single: boolean) =>
+    anchor +
+    fitSummaryTail(
+      content,
+      codemodeTail(row, calls, single, budget, theme),
+      budget,
+      suffix,
+    );
+
+  if (lineCount <= 1 && calls.length <= 1) {
+    const call = calls[0];
+    const options = codemodeOptionsLabel(row);
+    const content =
+      (call
+        ? codemodeCallText(call, theme, false)
+        : codemodePendingText(sites[0] ?? "tool", theme)) +
+      (options ? fgCollapsed(theme, color, ` · ${options}`) : "");
+    return [headline(content, true)];
+  }
+
+  const lines = [headline(codemodeHeaderText(row, calls, theme, color), false)];
+  if (lineCount <= 1 || codemodeView(row, state) === "line") return lines;
+
+  // Call lines keep the rail; their glyphs sit under the header text.
+  const callAnchor = collapsedAnchor(theme, "muted", undefined);
+  const callBudget = Math.max(1, width - visibleWidth(callAnchor));
+  const callSuffix = fgCollapsed(theme, "muted", "…");
+  const { shown, hidden } = planCallLines(calls, lineCount);
+  const texts = shown.map((call) => codemodeCallText(call, theme, true));
+  if (hidden.length > 0) {
+    texts.push(
+      fgCollapsed(theme, "muted", `… +${hidden.length} more: `) +
+        codemodeNamesText(hidden, theme, "muted"),
+    );
+  }
+  for (let index = texts.length; index < lineCount; index++)
+    texts.push(codemodePendingText(sites[index] ?? "tool", theme));
+  for (const text of texts)
+    lines.push(callAnchor + fitSummary(text, callBudget, callSuffix));
+  return lines;
+}
+
+// Codemode's options-only label, for rows with no calls yet.
 function codemodeCallLabel(row: ToolExecutionRow): string | undefined {
   if (row.toolName !== "codemode") return undefined;
-  const parts = [codemodeCallsSummary(row), codemodeOptionsLabel(row)].filter(
-    (part) => part !== undefined,
-  );
-  return parts.length > 0 ? parts.join(" · ") : undefined;
+  return codemodeOptionsLabel(row);
 }
 
 function collapsedAnchor(
@@ -1004,8 +1214,8 @@ function collapsedSeam(
   // is gone once settled — while ordinary rows scrape the rendered call
   // line, which already drops its heading token.
   const selfRendered = row.getRenderShell?.() === "self";
-  // Codemode rows pair the script's nested calls with its `@options` params;
-  // with neither, they fall through to the ordinary summary paths.
+  // Codemode rows that name no tools show their options, or fall through
+  // to the ordinary summary paths.
   const source =
     codemodeCallLabel(row) ??
     (selfRendered
@@ -1040,6 +1250,14 @@ function collapsedOutcome(
   width: number,
   theme: ThemeLike,
 ): string | undefined {
+  if (row.toolName === "codemode")
+    return codemodeTail(
+      row,
+      nestedCalls(row.result?.details),
+      false,
+      width,
+      theme,
+    );
   if (rowHasFailed(row)) {
     return capFailureTail(
       renderedErrorOutcome(row, theme),
@@ -1057,6 +1275,20 @@ function collapsedOutcome(
     return renderedGenericOutcome(theme);
   }
   return renderedOutcome(row, theme);
+}
+
+// Every collapsed row is one line, except a codemode row in its lines view.
+function collapsedRowLines(
+  row: ToolExecutionRow,
+  width: number,
+  theme: ThemeLike,
+  state: PresentationPatchState,
+): string[] {
+  return (
+    codemodeRowLines(row, width, theme, state) ?? [
+      collapsedRowLine(row, width, theme, state),
+    ]
+  );
 }
 
 // One collapsed row — head and outcome tail — at the given width. Singleton
@@ -1446,9 +1678,8 @@ function renderCollapsedToolRow(
     row.toolName === "subagent"
       ? renderSubagentPlan(row, layout.contentWidth, theme)
       : undefined;
-  const body = plan ?? [
-    collapsedRowLine(row, layout.contentWidth, theme, state),
-  ];
+  const body =
+    plan ?? collapsedRowLines(row, layout.contentWidth, theme, state);
   body.push(...imageResultLines(row, layout.contentWidth, theme));
   return ["", ...insetLines(body, width)];
 }
@@ -1461,7 +1692,7 @@ function renderGroupedCallLines(
 ): Array<{ row: ToolExecutionRow; lines: string[] }> {
   const segments: Array<{ row: ToolExecutionRow; lines: string[] }> = [];
   for (const row of rows) {
-    segments.push({ row, lines: [collapsedRowLine(row, width, theme, state)] });
+    segments.push({ row, lines: collapsedRowLines(row, width, theme, state) });
   }
   return segments;
 }
@@ -1776,6 +2007,9 @@ function installPresentationPatch(): PresentationPatchState | undefined {
       collapseParallel:
         retired?.collapseParallel ?? envEnabled(COLLAPSE_PARALLEL_ENV, true),
       expandedTools: retired?.expandedTools ?? envToolNames(EXPANDED_TOOLS_ENV),
+      codemodeLines:
+        process.env[CODEMODE_VIEW_ENV]?.trim().toLowerCase() === "lines",
+      codemodeViews: new WeakMap(),
       groupCache: new WeakMap(),
       collapsedCache: new WeakMap(),
       rowVersions: new WeakMap(),
@@ -1795,6 +2029,9 @@ function installPresentationPatch(): PresentationPatchState | undefined {
       state.rowVersions.set(this, (state.rowVersions.get(this) ?? 0) + 1);
       state.groupCache.delete(this);
       state.collapsedCache.delete(this);
+      // A codemode row forgets its clicked view once expanded, so it
+      // collapses back to its starting view.
+      if (this.expanded === true) state.codemodeViews.delete(this);
       state.originalUpdateDisplay.call(this);
       // Rows for an always-expanded tool skip the collapsed presentation.
       // Forcing the flag here, before grouping decides whether the row is
@@ -1838,6 +2075,17 @@ function installPresentationPatch(): PresentationPatchState | undefined {
           leftClick &&
           typeof this.setExpanded === "function"
         ) {
+          // A codemode row with call lines steps one line → lines view →
+          // full view; Ctrl+O still toggles every row at once.
+          if (
+            codemodeHasLinesView(this) &&
+            codemodeView(this, state) === "line" &&
+            typeof this.updateDisplay === "function"
+          ) {
+            state.codemodeViews.set(this, "lines");
+            this.updateDisplay();
+            return { handled: true };
+          }
           this.setExpanded(true);
           return { handled: true };
         }

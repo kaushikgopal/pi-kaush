@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Collapsed codemode rows read `¢ N calls [pwd, git ×2, ffgrep] → 0.1s`:
+  short call names with repeat counts, failed names red and running names
+  yellow, then `n/m failed` or the script error. A script with one call
+  site shows that call, such as `○ ffgrep "codemode"`. Options read as
+  `timeout 10s` and `max 2.5k tokens`.
+- Click a codemode row to step from one line to its call lines to Pi's full
+  view. Call lines are reserved from the script's call sites (at most three)
+  so the block never changes height while it runs; failures show first, and
+  a last line summarizes the rest. `PI_TOOL_CALL_MARKERS_CODEMODE=lines`
+  starts rows in the call-lines view.
 - Fix clicks on an expanded tool row that missed Pi's content area (padding
   columns and blank lines) and left the row expanded.
 

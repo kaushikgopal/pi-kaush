@@ -52,24 +52,36 @@ Pi prompt templates are matched against the templates registered at session star
 
 Subagent calls use the `▏` rail without a glyph. Recognized question calls use the submitted-prompt shell instead of a tool-call glyph.
 
-## Codemode commands
+## Codemode calls
 
-Collapsed codemode rows include bash command previews instead of only tool names:
+A collapsed codemode row counts the script's calls and lists them by short
+name: a bash call by its program, every other call by its tool. Repeats show
+a count, failed names turn red, and running names turn yellow:
 
 ```text
-  ▏¢ bash ×1 npm test
-  ▏¢ bash ×2 git status --short, bash npm test
+  ▏¢ 3 calls [pwd, git ×2] · timeout 10s → 0.1s
+  ▏¢ 5 calls [read ×3, sleep, git] … 1 running · 2.3s
+  ▏¢ 5 calls [read ×3, sleep, git] → 2/5 failed · 4.0s
 ```
 
-The first preview for each tool shows its total call count, including ×1.
-Distinct command previews remain separate. Identical previews appear only once.
-Long commands truncate to the row width. Pi can also truncate the stored
-argument preview; those commands keep an ellipsis. Calls without a usable
-command preview keep their tool name. Other nested tools show their
-name counts, including ×1, and script options follow the call list.
+A script with one call site shows that call instead: `▏¢ ○ ffgrep "codemode" → 0.1s`.
+Search patterns are quoted, and a failed script ends with its script error.
+Options read as `timeout 10s` and `max 2.5k tokens`.
 
-Previews update while scripts run. Click a row or use Ctrl+O to restore Pi's
-native script, nested call status, and result details.
+Click a row to show its call lines, and click again for Pi's full view:
+
+```text
+  ▏¢ 12 calls [read ×10, git, ffgrep] → 1/12 failed · 0.4s
+  ▏  ● src/index.ts
+  ▏  ● src/missing.ts → ✗ ENOENT: no such file or directory
+  ▏  … +10 more: read ×8, git, ffgrep
+```
+
+The script's `tools.` call sites fix the number of call lines, at most three,
+before any call runs, so the block keeps one height while it runs and after
+it settles. Failed calls take the visible lines first; a last line summarizes
+calls past the reserve. Collapsing from the full view returns to one line.
+Ctrl+O still expands or collapses every row at once.
 
 ## Subagent plans
 
@@ -174,6 +186,15 @@ pi
 ```
 
 Names are comma-separated and matched exactly. Listed rows never join a group, and the list stays authoritative: collapsing the transcript with `Ctrl+O` re-expands them. The value is read when the extension loads.
+
+To start collapsed codemode rows in the call-lines view instead of one line:
+
+```fish
+set -lx PI_TOOL_CALL_MARKERS_CODEMODE lines
+pi
+```
+
+A click then opens Pi's full view. Any other value starts rows on one line. The value is read when the extension loads.
 
 ### Collapsed-row colors
 
