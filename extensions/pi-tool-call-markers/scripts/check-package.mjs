@@ -26,6 +26,7 @@ const expected = [
   "src/question-block.ts",
   "src/sanitize.ts",
   "src/thinking-block-merger.ts",
+  "src/thinking-rail.ts",
 ].sort();
 
 if (JSON.stringify(files) !== JSON.stringify(expected)) {

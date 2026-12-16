@@ -6,6 +6,7 @@ import {
   collapsedThinkingAnsi,
   withFaintCollapsedRail,
 } from "./muted.ts";
+import { THINKING_RAIL_WORD, thinkingRailEnabled } from "./thinking-rail.ts";
 
 // v2 wrappers close over module-local providers and cannot adopt shared contexts.
 const THINKING_GROUPING_PATCHED = Symbol.for("kg.pi.thinkingGrouping.v3");
@@ -126,8 +127,12 @@ function labelStyle(
 // so reasoning reads like the tool calls around it. The live spinner holds
 // the glyph slot and settles into `*` in place: the rail and the label text
 // keep their columns, and only the glyph, the words, and the tint change.
+// The thinking-rail experiment (see thinking-rail.ts) lowercases the settled
+// label so it reads like the tool rows around it.
 const THOUGHT_GLYPH = "*";
-const SETTLED_THOUGHT = `${COLLAPSED_RAIL}${THOUGHT_GLYPH} Thought`;
+const SETTLED_THOUGHT = `${COLLAPSED_RAIL}${THOUGHT_GLYPH} ${
+  thinkingRailEnabled() ? THINKING_RAIL_WORD : "Thought"
+}`;
 const ANCHORED_LABEL_RE = new RegExp(
   String.raw`^${COLLAPSED_RAIL}(\S) (.*)$`,
   "su",

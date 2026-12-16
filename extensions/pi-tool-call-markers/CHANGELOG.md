@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+- Add `PI_TOOL_CALL_MARKERS_THINKING_RAIL=1`: a turn that only thought joins
+  the surrounding collapsed tool rows as `▏* thought · 3.8s`, and a click or
+  Ctrl+T shows its trace in place. Off by default.
 - Fix clicks on grouped tool rows in Pi 1.10, which expanded the group's
   first row whatever row was clicked.
-
 - Make collapsed rows read the same across tools: searches show
   `ffgrep "pattern" in path`, as codemode call lines do; bash tails read
   `→ 2.4s` and `… 1.3s`, leaving out durations under 0.1s; writes show only

@@ -29,6 +29,7 @@ import {
 } from "./muted.ts";
 import { isQuestionToolCall, renderQuestionBlock } from "./question-block.ts";
 import { sanitizeInline } from "./sanitize.ts";
+import { thinkingRailEnabled } from "./thinking-rail.ts";
 import {
   callSites,
   formatOptions,
@@ -125,6 +126,8 @@ type PresentationPatchState = {
   expandedTools: ReadonlySet<string>;
   // Whether collapsed codemode rows start in the lines view.
   codemodeLines: boolean;
+  // The thinking-rail experiment: thinking-only assistant rows join groups.
+  thinkingRail: boolean;
   // Rows a click moved off their starting view; cleared once they expand.
   codemodeViews: WeakMap<ToolExecutionRow, CodemodeView>;
   groupCache: WeakMap<ToolExecutionRow, GroupRenderCache>;
@@ -1748,8 +1751,56 @@ type GroupBlock = {
   lines: string[];
   // Click-routing accounting aligned with `lines`: one entry per drawn row
   // segment, so mouse events land on the member that owns the line.
-  heights: Array<{ component: ToolExecutionRow; height: number }>;
+  heights: Array<{ component: unknown; height: number }>;
 };
+
+// Thinking-rail experiment: an assistant row that draws only rail labels
+// (a collapsed `* thought` row) and blank spacers. Its label lines join a
+// tool group in place of the row, without the row's own padding or blanks.
+// Returns each label line with its row-local line index, for click routing.
+const OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+
+function railOnlyLines(
+  lines: string[],
+): Array<{ line: string; y: number }> | undefined {
+  const labels: Array<{ line: string; y: number }> = [];
+  for (const [y, raw] of lines.entries()) {
+    if (!hasVisibleContent(raw)) continue;
+    const line = raw.replace(OSC_RE, "").replace(/^ +/, "");
+    if (!sanitizeInline(stripAnsi(line)).startsWith(COLLAPSED_RAIL))
+      return undefined;
+    labels.push({ line, y });
+  }
+  return labels.length > 0 ? labels : undefined;
+}
+
+type RailMember = {
+  component: ComponentLike & { handleMouse?(event: unknown): unknown };
+  labels: Array<{ line: string; y: number }>;
+};
+
+// A grouped label line forwards clicks to its assistant row at the line's
+// original position, so Pi's own thinking toggle expands the trace.
+function railClickTarget(
+  member: RailMember,
+  index: number,
+  width: number,
+): unknown {
+  const label = member.labels[index]!;
+  return {
+    render: () => [label.line],
+    invalidate: () => member.component.invalidate(),
+    handleMouse(event: Record<string, unknown>) {
+      const height = member.component.render(width).length;
+      return member.component.handleMouse?.({
+        ...event,
+        y: label.y,
+        width,
+        height: Math.max(height, label.y + 1),
+      });
+    },
+  };
+}
 
 function renderGroupedToolRows(
   row: ToolExecutionRow,
@@ -1811,6 +1862,44 @@ function renderGroupedToolRows(
   return { lines, heights };
 }
 
+// The thinking-rail experiment's mixed block: tool rows and thinking labels
+// in transcript order, inset like any tool group. Never cached; thinking
+// labels change as they settle.
+function renderRailGroup(
+  members: Array<ToolExecutionRow | RailMember>,
+  width: number,
+  state: PresentationPatchState,
+): GroupBlock | undefined {
+  const theme = state.theme;
+  if (!theme) return undefined;
+  const layout = insetLayout(width);
+  const body: string[] = [];
+  const heights: GroupBlock["heights"] = [];
+  for (const member of members) {
+    if ("labels" in member) {
+      member.labels.forEach((label, index) => {
+        body.push(label.line);
+        heights.push({
+          component: railClickTarget(member, index, width),
+          height: 1,
+        });
+      });
+      continue;
+    }
+    const rowLines = collapsedRowLines(
+      member,
+      layout.contentWidth,
+      theme,
+      state,
+    );
+    body.push(...rowLines);
+    heights.push({ component: member, height: rowLines.length });
+  }
+  // The first member owns the leading blank.
+  if (heights[0]) heights[0] = { ...heights[0], height: heights[0].height + 1 };
+  return { lines: ["", ...insetLines(body, width)], heights };
+}
+
 type ContainerRender = {
   lines: string[];
   // Click-routing accounting aligned with `lines`.
@@ -1833,11 +1922,23 @@ function renderContainerWithToolGroups(
     return next;
   };
 
+  const railMember = (index: number): RailMember | undefined => {
+    if (!presentation.thinkingRail) return undefined;
+    const candidate = children[index];
+    if (!isAssistantMessageRow(candidate)) return undefined;
+    const labels = railOnlyLines(renderAt(index));
+    return labels
+      ? { component: candidate as RailMember["component"], labels }
+      : undefined;
+  };
+
   for (let index = 0; index < children.length; index++) {
     const child = children[index];
+    const leadingRail = railMember(index);
     if (
-      !isToolExecutionRow(child) ||
-      !isGroupableToolRow(child, children, index, renderAt, presentation)
+      !leadingRail &&
+      (!isToolExecutionRow(child) ||
+        !isGroupableToolRow(child, children, index, renderAt, presentation))
     ) {
       const drawn = renderAt(index);
       lines.push(...drawn);
@@ -1845,7 +1946,12 @@ function renderContainerWithToolGroups(
       continue;
     }
 
-    const group: ToolExecutionRow[] = [child];
+    const group: ToolExecutionRow[] = leadingRail
+      ? []
+      : [child as ToolExecutionRow];
+    const members: Array<ToolExecutionRow | RailMember> = leadingRail
+      ? [leadingRail]
+      : [child as ToolExecutionRow];
     let lastMemberIndex = index;
     for (
       let candidateIndex = index + 1;
@@ -1854,6 +1960,12 @@ function renderContainerWithToolGroups(
     ) {
       const candidate = children[candidateIndex];
       if (isAssistantMessageRow(candidate)) {
+        const rail = railMember(candidateIndex);
+        if (rail) {
+          members.push(rail);
+          lastMemberIndex = candidateIndex;
+          continue;
+        }
         if (renderAt(candidateIndex).some(hasVisibleContent)) break;
         continue;
       }
@@ -1869,10 +1981,28 @@ function renderContainerWithToolGroups(
         )
           break;
         group.push(candidate);
+        members.push(candidate);
         lastMemberIndex = candidateIndex;
         continue;
       }
       if (renderAt(candidateIndex).some(hasVisibleContent)) break;
+    }
+
+    // A thinking label joins only when tool rows share its block.
+    if (members.length > group.length) {
+      if (group.length === 0 || members.length === 1) {
+        const drawn = renderAt(index);
+        lines.push(...drawn);
+        heights.push({ component: child, height: drawn.length });
+        continue;
+      }
+      const block = renderRailGroup(members, width, presentation);
+      if (block) {
+        lines.push(...block.lines);
+        heights.push(...block.heights);
+        index = lastMemberIndex;
+        continue;
+      }
     }
 
     if (group.length === 1) {
@@ -1884,7 +2014,7 @@ function renderContainerWithToolGroups(
 
     // Use a live member while any call is pending, then the first member once
     // settled. Either way, the grouped row keeps the same number of lines.
-    const shellRow = group.find(isLiveRow) ?? child;
+    const shellRow = group.find(isLiveRow) ?? group[0]!;
     const block = renderGroupedToolRows(shellRow, group, width, presentation);
     lines.push(...block.lines);
     heights.push(...block.heights);
@@ -2067,6 +2197,7 @@ function installPresentationPatch(): PresentationPatchState | undefined {
       codemodeLines:
         process.env[CODEMODE_VIEW_ENV]?.trim().toLowerCase() === "lines",
       codemodeViews: new WeakMap(),
+      thinkingRail: thinkingRailEnabled(),
       groupCache: new WeakMap(),
       collapsedCache: new WeakMap(),
       rowVersions: new WeakMap(),

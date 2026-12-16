@@ -158,6 +158,20 @@ When Pi exposes its per-row hidden-thinking and streaming fields, hidden reasoni
 
 The live label samples Pi's native braille spinner sequence from the clock each time the TUI draws it, so it steps with the redraws Pi's working indicator already drives instead of freezing between bursty thinking deltas. It does not add a timer; with the working indicator hidden, the spinner advances on each content update. The adapter stores the first local streaming timestamp per assistant row in a `WeakMap`. A restored message or an older runtime with no streaming argument uses `▏* Thought`. Both labels keep a faint `▏` rail and a bold glyph. The spinner holds the glyph slot and settles into `*` in place: the rail and the label text keep their columns, and the rail keeps the settled tone throughout. There is no interval, timeout, render request, model call, or network work.
 
+To put thinking on the tool-call rail, set `PI_TOOL_CALL_MARKERS_THINKING_RAIL=1`
+(see [Configuration](#configuration)). A turn that only thought then joins the
+surrounding tool rows instead of standing apart, and the settled label reads
+like them:
+
+```text
+  ▏● notes.txt → 2 lines
+  ▏* thought · 3.8s
+  ▏$ wc -l notes.txt → done
+```
+
+A turn with any prose keeps its own block. Click a thinking row, or press
+Ctrl+T, to show its trace in place.
+
 Pi renders thinking labels and traces italic. This package drops those italics: both labels read as plain collapsed rows (the live spinner keeps its thinking-level tint, the settled row the muted tone, and a theme that resolves no color still loses the italics), and a visible trace stays italic only while it streams, then settles into ordinary transcript text. `PI_TOOL_CALL_MARKERS_THOUGHT_COLOR=inherit` is the opt-out that keeps Pi's native italic `thinkingText` styling.
 
 ## Local development
@@ -196,6 +210,15 @@ pi
 ```
 
 A click then opens Pi's full view. Any other value starts rows on one line. The value is read when the extension loads.
+
+To put thinking rows on the tool-call rail (see [Bundled thinking-block extension](#bundled-thinking-block-extension)):
+
+```fish
+set -lx PI_TOOL_CALL_MARKERS_THINKING_RAIL 1
+pi
+```
+
+`1`, `true`, `yes`, and `on` enable it. The value is read when the extension loads.
 
 ### Collapsed-row colors
 
