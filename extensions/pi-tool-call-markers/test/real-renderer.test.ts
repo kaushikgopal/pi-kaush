@@ -1326,6 +1326,52 @@ describe("tool-call-markers with Pi's real renderer", () => {
     expect(plain()).toEqual(["  ▏¢ 2 calls [pwd, ls] → done"]);
   });
 
+  test("publishes a click layout Pi 1.10 routes to the clicked grouped row", () => {
+    const chat = new Container();
+    const rows = ["npm test", "npm run lint", "npm run build"].map((label) => {
+      const row = createBashRow(label);
+      chat.addChild(row);
+      settle(row, `${label} ok`);
+      return row;
+    });
+    const lines = chat.render(60);
+    // Pi 1.10's Container.handleMouse: route by the `childLines` layout of
+    // the last render, one `parts` entry per child.
+    const layout = (
+      chat as unknown as {
+        childLines: { width: number; children: unknown[]; parts: string[][] };
+      }
+    ).childLines;
+    expect(layout.width).toBe(60);
+    const dispatch = (y: number) => {
+      let top = 0;
+      for (const [index, child] of layout.children.entries()) {
+        const height = layout.parts[index]!.length;
+        if (y >= top && y < top + height) {
+          (child as { handleMouse(event: unknown): unknown }).handleMouse({
+            type: "click",
+            button: "left",
+            x: 5,
+            y: y - top,
+            screenX: 5,
+            screenY: y,
+            width: 60,
+            height,
+            shift: false,
+            alt: false,
+            ctrl: false,
+          });
+          return;
+        }
+        top += height;
+      }
+    };
+    const lineY = (text: string) =>
+      lines.findIndex((line) => line.replace(ANSI_RE, "").includes(text));
+    dispatch(lineY("npm run lint"));
+    expect(rows.map(isExpanded)).toEqual([false, true, false]);
+  });
+
   test("routes grouped mouse clicks to the matching row before and after resize", () => {
     const chat = new Container();
     const first = createBashRow("npm test");

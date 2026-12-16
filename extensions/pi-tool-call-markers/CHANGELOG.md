@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix clicks on grouped tool rows in Pi 1.10, which expanded the group's
+  first row whatever row was clicked.
+
 - Make collapsed rows read the same across tools: searches show
   `ffgrep "pattern" in path`, as codemode call lines do; bash tails read
   `→ 2.4s` and `… 1.3s`, leaving out durations under 0.1s; writes show only

@@ -1894,6 +1894,25 @@ function renderContainerWithToolGroups(
   return { lines, heights };
 }
 
+// Pi 1.10's Container keeps `{ width, children, parts, lines }` from its last
+// render and routes a click to the child whose `parts` entry covers the
+// line. A grouped render draws members under other children's slots, so the
+// layout is rebuilt from the drawn accounting: each entry owns its lines.
+function mouseChildLines(
+  drawn: ContainerRender,
+  width: number,
+): { width: number; children: unknown[]; parts: string[][]; lines: string[] } {
+  const children: unknown[] = [];
+  const parts: string[][] = [];
+  let offset = 0;
+  for (const { component, height } of drawn.heights) {
+    children.push(component);
+    parts.push(drawn.lines.slice(offset, offset + height));
+    offset += height;
+  }
+  return { width, children, parts, lines: drawn.lines };
+}
+
 // TODO: Replace prototype patching with a public Pi tool/transcript rendering API when available.
 function installGroupingPatch(
   presentation: PresentationPatchState,
@@ -1950,10 +1969,16 @@ function installGroupingPatch(
         // container's mouse-layout cache. Publish the drawn accounting so
         // click-to-expand (Pi routes by per-child line heights) keeps landing
         // on the row that actually owns the line, including grouped members.
+        // Pi 1.0 routes clicks through `mouseLayout`; Pi 1.10 routes through
+        // `childLines`, which pairs each child with the lines it drew.
         (this as { mouseLayout?: unknown }).mouseLayout = {
           width,
           children: drawn.heights,
         };
+        (this as { childLines?: unknown }).childLines = mouseChildLines(
+          drawn,
+          width,
+        );
         return drawn.lines;
       } catch {
         return state.originalRender.call(this, width);
