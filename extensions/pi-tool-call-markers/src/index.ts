@@ -461,17 +461,6 @@ function selfRenderedCallLabel(row: ToolExecutionRow): string {
     const json = squashJsonish(args);
     return json ? `mcp ${json}` : "mcp status";
   }
-  // Pi's edit tool renders its own shell and carries { path, edits } args;
-  // mirror Pi's native `edit <path>` call line instead of dumping the payload.
-  if (
-    token === "edit" &&
-    args &&
-    typeof args === "object" &&
-    !Array.isArray(args)
-  ) {
-    const path = (args as Record<string, unknown>).path;
-    if (typeof path === "string" && path.length > 0) return `${token} ${path}`;
-  }
   const title = selfRenderedCallTitle(row);
   const json = squashJsonish(args);
   // Direct tools put only the bare name in their own title, so append the
@@ -1223,11 +1212,12 @@ function collapsedSeam(
   // line, which already drops its heading token.
   const selfRendered = row.getRenderShell?.() === "self";
   // Codemode rows that name no tools show their options, or fall through
-  // to the ordinary summary paths. Search, write, and skill-file rows build
+  // to the ordinary summary paths. Search, write, edit, and skill-file rows build
   // their labels from the call's arguments.
+  const argsLabel = argsCallLabel(row);
   const source =
     codemodeCallLabel(row) ??
-    argsCallLabel(row) ??
+    argsLabel ??
     (selfRendered
       ? selfRenderedCallLabel(row)
       : renderedCallSummary(row, budget, theme));
@@ -1237,7 +1227,7 @@ function collapsedSeam(
   // heading, which the scrape dropped.
   const text = isSubagent
     ? subagentFallbackLabel(row.args, plain)
-    : selfRendered
+    : selfRendered && !(row.toolName === "edit" && argsLabel)
       ? dropCallToken(plain, row.toolName ?? "tool")
       : plain;
   return {
@@ -1258,7 +1248,18 @@ function argsCallLabel(row: ToolExecutionRow): string | undefined {
       typeof path === "string" && path && path !== "." ? ` in ${path}` : "";
     return `${name} "${pattern}"${scope}`;
   }
-  if (name === "write" && typeof path === "string" && path) return path;
+  if ((name === "write" || name === "edit") && typeof path === "string" && path)
+    return path;
+  // pi-better-read-edit sends files even for a single target. Its rendered
+  // preview can start with diff placeholders rather than a filename.
+  if (name === "edit" && Array.isArray(row.args.files)) {
+    const paths = row.args.files.flatMap((file) =>
+      isRecord(file) && typeof file.path === "string" && file.path
+        ? [file.path]
+        : [],
+    );
+    if (paths.length) return paths.join(", ");
+  }
   if (name === "read" && typeof path === "string") return skillFileLabel(path);
   return undefined;
 }

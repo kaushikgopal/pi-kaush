@@ -1390,6 +1390,20 @@ describe("tool-call-markers grouping", () => {
     expect(output).not.toContain("oldText");
   });
 
+  test.each([
+    { paths: ["SKILL.md"], label: "SKILL.md" },
+    { paths: ["a.ts", "b.ts"], label: "a.ts, b.ts" },
+  ])("labels better-read-edit rows by path: $label", ({ paths, label }) => {
+    const chat = new MockContainer();
+    const row = succeeded("edit", "ignored");
+    row.args = { files: paths.map((path) => ({ path })) };
+    row.callRendererComponent = new MockText("edit ...\n...\n56 context");
+    row.result!.details = { diff: "+new\n-old" };
+    chat.addChild(row);
+
+    expect(renderPlain(chat)).toContain(`▏± ${label} → +1/-1`);
+  });
+
   test("collapses singleton self-rendered output and restores it on expansion", () => {
     const chat = new MockContainer();
     const row = succeeded("edit", "one.ts", "self");
