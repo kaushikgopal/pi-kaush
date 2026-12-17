@@ -33,7 +33,7 @@ A trusted project's `.pi/settings.json` may contain the same block. Its `avoidMo
 - **One read/edit contract:** the same package mints and validates every edit tag, avoiding a tagged reader paired with an incompatible editor.
 - **Less edit context:** structured line splices send changed lines and coordinates, not large `oldText` blocks.
 - **Strict stale protection with bounded recovery:** a 16-character visible tag resolves to a full SHA-256 digest on the active session branch. Retained runtime snapshots translate an edit only through unchanged line context that is unique in both the tagged and live versions; changed targets, duplicate context, occupied insertion gaps, unknown tags, and evicted snapshots fail closed.
-- **Seen-range authorization:** edits can touch only lines the tagged read actually displayed; appends require a read that reached EOF.
+- **Seen-range authorization:** line numbers can target only displayed lines. Quoting a unique block of exact text also identifies a target. Appends require a read that reached EOF.
 - **Original coordinates:** every operation in a call targets the original snapshot, so earlier operations never shift later line numbers.
 - **Safe multi-file preflight:** every target, tag, range, permission, live digest, target count, and aggregate plan size is checked before the first write; canonical-path queues prevent cooperating Pi tools from overwriting one another.
 - **Compact edit results:** successful edits return a fresh tag and small changed windows, while per-file diffs and unified patches stay in tool details.
@@ -89,17 +89,20 @@ Pass the path and tag to `edit` with structured original-coordinate splices:
 }
 ```
 
-Each splice starts before `startLine`, removes `deleteCount` original lines, then inserts `newLines`:
+Use `newLines` for replacement text whether you target lines by number or by content:
 
 - Replace lines `N..M` with `startLine: N`, `deleteCount: M - N + 1`, and replacement `newLines`.
 - Delete lines with the same coordinates and omit `newLines` (or use `[]`).
 - Insert before original line `N` with `startLine: N`, `deleteCount: 0`, and `newLines`.
-- The tagged read must have displayed **every replaced or deleted line**; reading only the range boundaries is insufficient. Unseen-range errors return the exact ranges to read before retrying.
+- For edits by line number, read the entire target range, not just its boundaries. If a read missed lines, the error tells you which ranges to read.
 - Omit `edits`, `appendLines`, and `finalNewline` when unused. `appendLines` requires observed EOF; `finalNewline` defaults to `preserve`.
 - Put exactly one logical UTF-8 line in each `newLines` or `appendLines` item; embedded CR/LF and invalid surrogate content are rejected.
-- Unsure about line numbers? Add `oldText` — the exact current lines, copied from the read output and appearing exactly once in the file — with `newText` as the replacement (omit `newText` to delete).
-- A splice with both `startLine` and `oldText` tries the coordinates first and falls back to the unique text match when they fail; the fallback needs `deleteCount` of at least 1 and is reported as a warning.
-  Repeat file entries to edit multiple files, using each file's own tag. Every splice uses original-snapshot coordinates, so earlier entries never shift later ones. A text-matched splice locates its lines by exact content in the live file, so a wrong line count cannot corrupt an unintended region. Overlapping ranges, duplicate insertion boundaries, inserts beside changed spans, no-ops, unseen boundaries or lines, ambiguous or missing text anchors, and unrecoverable stale files are rejected before writing. Bounded JSON-string encodings of `files` or `edits` are normalized before the same strict schema validation for provider compatibility. Stored calls using the original `script` format are also converted before validation, but new calls see only the structured schema.
+- For a unique block, supply `oldText` as an array of exact lines. Omit `newLines` to delete the block.
+- For repeated text, pair `startLine` with `oldText`. The editor checks the lines at that position and infers `deleteCount` from `oldText`. If the position is wrong, only a unique match in the tagged file can replace it. The result reports that correction.
+
+Use one entry per file with its own tag. If a file changed after the read, the editor first locates the target in the tagged version. It then checks that the target and its surrounding context still identify the same lines in the current file. If it cannot establish that, reread the file before retrying.
+
+Older calls can still use `newText` instead of `newLines`, but not both. Pi converts the alias, legacy `script` calls and bounded JSON strings for `files` or `edits` before schema validation.
 
 ## Read selectors and projections
 

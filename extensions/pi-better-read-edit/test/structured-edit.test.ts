@@ -97,10 +97,39 @@ describe("structured edit input", () => {
       "deleteCount",
       "newLines",
       "oldText",
-      "newText",
     ]);
     expect(file.required).toEqual(["path", "tag"]);
     expect(file.properties.edits.items.required).toBeUndefined();
+  });
+
+  test("normalizes legacy newText before schema validation", () => {
+    const input = normalizeEditArguments({
+      files: [
+        {
+          path: "x",
+          tag: "A".repeat(16),
+          edits: [{ oldText: ["a"], newText: ["b"] }],
+        },
+      ],
+    });
+    expect(Value.Check(editSchema, input)).toBe(true);
+    expect(input.files[0]?.edits).toEqual([
+      { oldText: ["a"], newLines: ["b"] },
+    ]);
+  });
+
+  test("rejects conflicting replacement fields instead of picking one", () => {
+    expect(() =>
+      normalizeEditArguments({
+        files: [
+          {
+            path: "x",
+            tag: "A".repeat(16),
+            edits: [{ oldText: ["a"], newText: ["b"], newLines: ["c"] }],
+          },
+        ],
+      }),
+    ).toThrow(/not both newLines and newText/);
   });
 
   test("applies single-file shorthand after preparation and schema validation", async () => {

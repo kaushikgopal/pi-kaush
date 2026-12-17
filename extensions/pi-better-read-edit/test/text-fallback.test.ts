@@ -164,6 +164,87 @@ describe("text-fallback edit splices", () => {
     expect(await readFile(path, "utf8")).toBe("alpha\nBETA\ngamma\n");
   });
 
+  test("an in-bounds but wrong line falls back to the unique text", async () => {
+    const path = await writeFixture(["alpha", "beta", "gamma"]);
+    const tag = await taggedRead("example.txt");
+    const result = await edit([
+      {
+        path: "example.txt",
+        tag,
+        edits: [
+          {
+            startLine: 1,
+            deleteCount: 1,
+            oldText: ["beta"],
+            newLines: ["BETA"],
+          },
+        ],
+      },
+    ]);
+    expect(await readFile(path, "utf8")).toBe("alpha\nBETA\ngamma\n");
+    expect(result.details.recoveryWarnings?.[0]).toMatch(/unique text match/);
+  });
+
+  test.each([false, true])(
+    "never edits a conflicting line (stale: %s)",
+    async (stale) => {
+      const path = await writeFixture(["alpha", "beta", "gamma"]);
+      const tag = await taggedRead("example.txt");
+      const contents = "alpha\nbeta\ngamma\n" + (stale ? "extra\n" : "");
+      if (stale) await writeFile(path, contents);
+      await expect(
+        edit([
+          {
+            path: "example.txt",
+            tag,
+            edits: [
+              {
+                startLine: 2,
+                deleteCount: 1,
+                oldText: ["delta"],
+                newLines: ["X"],
+              },
+            ],
+          },
+        ]),
+      ).rejects.toThrow(/oldText|tagged read/);
+      expect(await readFile(path, "utf8")).toBe(contents);
+    },
+  );
+
+  test.each([{}, { startLine: 2, deleteCount: 1 }])(
+    "a stale target cannot move to the remaining duplicate: %j",
+    async (coordinates) => {
+      const path = await writeFixture(["a", "dup", "b", "dup", "c"]);
+      const tag = await taggedRead("example.txt");
+      const changed = "a\nchanged\nb\ndup\nc\n";
+      await writeFile(path, changed);
+      await expect(
+        edit([
+          {
+            path: "example.txt",
+            tag,
+            edits: [{ ...coordinates, oldText: ["dup"], newLines: ["X"] }],
+          },
+        ]),
+      ).rejects.toThrow(/more than once|tagged read/);
+      expect(await readFile(path, "utf8")).toBe(changed);
+    },
+  );
+
+  test("startLine disambiguates repeated oldText without a redundant count", async () => {
+    const path = await writeFixture(["dup", "middle", "dup"]);
+    const tag = await taggedRead("example.txt");
+    await edit([
+      {
+        path: "example.txt",
+        tag,
+        edits: [{ startLine: 3, oldText: ["dup"], newLines: ["last"] }],
+      },
+    ]);
+    expect(await readFile(path, "utf8")).toBe("dup\nmiddle\nlast\n");
+  });
+
   test("dual splice falls back to text match when coordinates fail", async () => {
     const path = await writeFixture(["alpha", "beta", "gamma"]);
     const tag = await taggedRead("example.txt");
@@ -207,25 +288,23 @@ describe("text-fallback edit splices", () => {
     expect(await readFile(path, "utf8")).toBe("alpha\nbeta\ngamma\n");
   });
 
-  test("dual splice requires deleting at least one line", async () => {
-    await writeFixture(["alpha", "beta", "gamma"]);
+  test.each([
+    { startLine: 2, deleteCount: 0 },
+    { startLine: 2, deleteCount: 2 },
+    { deleteCount: 2 },
+  ])("rejects a count that contradicts oldText: %j", async (coordinates) => {
+    const path = await writeFixture(["alpha", "beta", "gamma"]);
     const tag = await taggedRead("example.txt");
     await expect(
       edit([
         {
           path: "example.txt",
           tag,
-          edits: [
-            {
-              startLine: 2,
-              deleteCount: 0,
-              oldText: ["beta"],
-              newText: ["BETA"],
-            },
-          ],
+          edits: [{ ...coordinates, oldText: ["beta"], newLines: ["BETA"] }],
         },
       ]),
-    ).rejects.toThrow(/set deleteCount to at least 1/);
+    ).rejects.toThrow(/omit deleteCount/);
+    expect(await readFile(path, "utf8")).toBe("alpha\nbeta\ngamma\n");
   });
 
   test("stale file with a matching oldText is rescued", async () => {

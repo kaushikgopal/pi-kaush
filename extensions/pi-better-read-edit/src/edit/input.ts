@@ -20,7 +20,6 @@ export type StructuredLineEdit = {
   deleteCount?: number;
   newLines?: string[];
   oldText?: string[];
-  newText?: string[];
 };
 export type StructuredFileEdit = {
   path: string;
@@ -39,22 +38,20 @@ const lineEditSchema = Type.Object(
         minimum: 1,
         maximum: 100_001,
         description:
-          "First original line to replace/delete, or the insertion point; lineCount + 1 appends. Must be displayed by the tagged read. Omit to anchor by oldText instead.",
+          "Original 1-based line. Insert before it if deleteCount is 0.",
       }),
     ),
     deleteCount: Type.Optional(
       Type.Integer({
         minimum: 0,
         maximum: 100_000,
-        description:
-          "Original lines to remove; 0 inserts. The full range must be displayed by the tagged read.",
+        description: "Lines to remove (default 0).",
       }),
     ),
     newLines: Type.Optional(
       Type.Array(Type.String(), {
         maxItems: 100_000,
-        description:
-          "Replacement or inserted lines; omit or [] to delete only.",
+        description: "One string per new line. Omit to delete.",
       }),
     ),
     oldText: Type.Optional(
@@ -62,14 +59,7 @@ const lineEditSchema = Type.Object(
         minItems: 1,
         maxItems: 100_000,
         description:
-          "Exact current lines, appearing exactly once in the file; the splice replaces them. Also the fallback when the startLine splice fails.",
-      }),
-    ),
-    newText: Type.Optional(
-      Type.Array(Type.String(), {
-        maxItems: 100_000,
-        description:
-          "Replacement lines for an oldText splice; omit or [] to delete only.",
+          "Exact lines to replace. Add startLine for duplicates. Implies deleteCount.",
       }),
     ),
   },
@@ -81,29 +71,24 @@ const fileEditSchema = Type.Object(
     path: Type.String({
       minLength: 1,
       pattern: "^[^\\u0000-\\u001F\\u007F]+$",
-      description: "Local path without control characters.",
     }),
     tag: Type.String({
       pattern: "^[0-9A-Fa-f]{16}$",
-      description: "The 16-character tag returned by read or edit.",
     }),
     edits: Type.Optional(
       Type.Array(lineEditSchema, {
         maxItems: 1_000,
-        description:
-          "Original-coordinate line splices; omit when only appending.",
       }),
     ),
     appendLines: Type.Optional(
       Type.Array(Type.String(), {
         maxItems: 100_000,
-        description: "Lines appended at observed EOF; omit when not appending.",
+        description: "Append after reading EOF.",
       }),
     ),
     finalNewline: Type.Optional(
       StringEnum(["preserve", "present", "absent"] as const, {
-        description:
-          'Terminal newline mode; omit for the default "preserve" behavior.',
+        description: "Default: preserve. Requires EOF to change.",
       }),
     ),
   },
@@ -115,7 +100,6 @@ export const editSchema = Type.Object(
     files: Type.Array(fileEditSchema, {
       minItems: 1,
       maxItems: 16,
-      description: "Tagged files to edit atomically through preflight.",
     }),
   },
   { additionalProperties: false },
@@ -235,9 +219,14 @@ function normalizeLineEdit(input: unknown): unknown {
       normalized[key] = parseJsonArray(edit[key], `edit ${key}`);
     }
   }
-  if (edit.newLines === null || edit.newLines === undefined) {
-    normalized.newLines = [];
+  if (normalized.newText != null) {
+    if (normalized.newLines != null) {
+      throw new Error("Use only newLines, not both newLines and newText.");
+    }
+    normalized.newLines = normalized.newText;
   }
+  delete normalized.newText;
+  normalized.newLines ??= [];
   return normalized;
 }
 
@@ -351,23 +340,14 @@ export function toHashlineSection(
       }
       validateExactLines(oldText, file.path, `edit ${index + 1} oldText`);
     }
-    if (edit.newText !== undefined && edit.newText !== null) {
-      if (!Array.isArray(edit.newText)) {
-        throw new Error(
-          `${file.path} edit ${index + 1} newText must be an array of lines.`,
-        );
-      }
-      validateExactLines(edit.newText, file.path, `edit ${index + 1} newText`);
-    }
-    const anchorLines: readonly string[] | undefined = oldText;
-    const rows = edit.newText ?? edit.newLines ?? [];
-    if (!anchorLines && edit.startLine === undefined) {
+    const rows = edit.newLines ?? [];
+    if (!oldText && edit.startLine === undefined) {
       throw new Error(
         `${file.path} edit ${index + 1} needs startLine (original coordinates) or oldText (exact current lines to replace).`,
       );
     }
-    if (!anchorLines) {
-      const decoded = decodeLegacyAnchor(edit.newLines ?? []);
+    if (!oldText) {
+      const decoded = decodeLegacyAnchor(rows);
       validateExactLines(
         decoded.lines,
         file.path,
@@ -404,9 +384,15 @@ export function toHashlineSection(
       operations.push(operation);
       return;
     }
+    validateExactLines(rows, file.path, `edit ${index + 1} newLines`);
+    if (edit.deleteCount !== undefined && edit.deleteCount !== oldText.length) {
+      throw new Error(
+        `${file.path} edit ${index + 1}: omit deleteCount or match the number of oldText lines.`,
+      );
+    }
     const splice: TextSplice = {
       editIndex: index,
-      oldLines: [...anchorLines],
+      oldLines: [...oldText],
       newLines: rows,
     };
     if (edit.startLine === undefined) {
@@ -414,17 +400,12 @@ export function toHashlineSection(
       return;
     }
     // Dual splice: the coordinate path is tried first; the text match is the
-    // fallback. Replacement rows come from newText (or newLines) on both paths.
-    if ((edit.deleteCount ?? 0) === 0) {
-      throw new Error(
-        `${file.path} edit ${index + 1} pairs startLine with oldText, so the fallback replaces the oldText lines; set deleteCount to at least 1, or drop startLine and put the full replacement in newText.`,
-      );
-    }
+    // fallback if the coordinates do not identify the supplied lines.
     const operation = toHashlineOperation(
       {
         ...edit,
         startLine: edit.startLine,
-        deleteCount: edit.deleteCount ?? 0,
+        deleteCount: oldText.length,
         newLines: rows,
       },
       lineCount,

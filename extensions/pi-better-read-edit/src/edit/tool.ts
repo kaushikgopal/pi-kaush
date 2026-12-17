@@ -261,7 +261,7 @@ function resolveTextSplice(
   }
   if (match.count > 1) {
     throw new Error(
-      `${displayPath} edit ${splice.editIndex + 1}: oldText appears more than once; include more surrounding lines so it is unique.`,
+      `${displayPath} edit ${splice.editIndex + 1}: oldText appears more than once; add the target startLine from read or include a unique neighbor.`,
     );
   }
   return splice.newLines.length === 0
@@ -272,6 +272,18 @@ function resolveTextSplice(
         end: match.end,
         rows: splice.newLines,
       };
+}
+
+function matchesAnchor(
+  operation: HashlineOperation,
+  anchor: TextSplice,
+  lines: readonly string[],
+): boolean {
+  return (
+    (operation.kind === "replace" || operation.kind === "cut") &&
+    operation.end - operation.start + 1 === anchor.oldLines.length &&
+    anchor.oldLines.every((line, i) => lines[operation.start - 1 + i] === line)
+  );
 }
 
 function prepareEdit(
@@ -297,106 +309,59 @@ function prepareEdit(
   const resolved: HashlineOperation[] = [];
   const label = formatHashlineHeader(displayPath, tag);
 
-  if (snapshotMatches(currentDocument, record)) {
-    // Matched frame: base snapshot coordinates equal live coordinates.
-    for (const operation of section.operations) {
-      const anchor = getDualTextSplice(operation);
-      if (!anchor) {
-        resolved.push(operation);
-        continue;
-      }
-      try {
-        validateCoordinateOperation(
-          displayPath,
-          operation,
-          record.lineCount,
-          seenRanges,
-        );
-        resolved.push(operation);
-      } catch (error) {
-        try {
-          resolved.push(
-            resolveTextSplice(displayPath, anchor, baseDocument.lines),
-          );
-        } catch {
-          throw error;
-        }
-        warnings.push(
-          `${displayPath}: edit ${anchor.editIndex + 1} used unique text match (line coordinates failed: ${error instanceof Error ? error.message : String(error)}).`,
-        );
-      }
-    }
-    for (const splice of section.textSplices) {
-      resolved.push(resolveTextSplice(displayPath, splice, baseDocument.lines));
-    }
-    const applied = applyHashlineOperations({
-      lines: baseDocument.lines,
-      finalNewline: baseDocument.finalNewline,
-      operations: resolved,
-      label,
-      finalNewlineMode,
-    });
-    if (applied.logicalText === baseDocument.logicalText) {
-      throw new Error(
-        `Hashline edit for ${displayPath} is a no-op; the file was not written.`,
-      );
-    }
-    return {
-      operations: resolved,
-      oldDocument: currentDocument,
-      newLogicalText: applied.logicalText,
-      changedSpans: applied.changedSpans,
-      recoveryWarnings: warnings,
-      recovered: false,
-      ...(applied.firstChangedLine !== undefined
-        ? { firstChangedLine: applied.firstChangedLine }
-        : {}),
-    };
-  }
-
-  // Stale frame: translate base operations onto the live document, with
-  // exact-text fallback for dual splices. Anything unresolvable fails closed.
-  if (finalNewlineMode !== "preserve") throw staleError(displayPath);
-  const translated = translateOperations(
-    baseDocument,
-    currentDocument,
-    section.operations,
-  );
-  section.operations.forEach((operation, index) => {
-    const translatedOperation = translated[index];
-    if (translatedOperation) {
-      resolved.push(translatedOperation);
-      return;
-    }
+  // Resolve every target in the tagged snapshot first. A duplicate that
+  // becomes unique after another writer's change is not proof of identity.
+  const recovered = !snapshotMatches(currentDocument, record);
+  if (recovered && finalNewlineMode !== "preserve")
+    throw staleError(displayPath);
+  for (const operation of section.operations) {
     const anchor = getDualTextSplice(operation);
-    if (anchor) {
+    if (!anchor) {
+      resolved.push(operation);
+      continue;
+    }
+    try {
+      validateCoordinateOperation(
+        displayPath,
+        operation,
+        record.lineCount,
+        seenRanges,
+      );
+      if (!matchesAnchor(operation, anchor, baseDocument.lines)) {
+        throw new Error(
+          `${displayPath} edit ${anchor.editIndex + 1}: oldText does not match the specified range. Reread the target and copy its line number.`,
+        );
+      }
+      resolved.push(operation);
+    } catch (error) {
       try {
         resolved.push(
-          resolveTextSplice(displayPath, anchor, currentDocument.lines),
+          resolveTextSplice(displayPath, anchor, baseDocument.lines),
         );
       } catch {
-        throw staleError(displayPath);
+        throw error;
       }
       warnings.push(
-        `${displayPath}: edit ${anchor.editIndex + 1} used unique text match after stale recovery failed.`,
+        `${displayPath}: edit ${anchor.editIndex + 1} used unique text match (line coordinates failed: ${error instanceof Error ? error.message : String(error)}).`,
       );
-      return;
-    }
-    throw staleError(displayPath);
-  });
-  for (const splice of section.textSplices) {
-    try {
-      resolved.push(
-        resolveTextSplice(displayPath, splice, currentDocument.lines),
-      );
-    } catch {
-      throw staleError(displayPath);
     }
   }
+  for (const splice of section.textSplices) {
+    resolved.push(resolveTextSplice(displayPath, splice, baseDocument.lines));
+  }
+  const operations = recovered
+    ? translateOperations(baseDocument, currentDocument, resolved).map(
+        (operation) => {
+          if (!operation) throw staleError(displayPath);
+          return operation;
+        },
+      )
+    : resolved;
   const applied = applyHashlineOperations({
     lines: currentDocument.lines,
     finalNewline: currentDocument.finalNewline,
-    operations: resolved,
+    operations,
+    finalNewlineMode,
     label,
   });
   if (applied.logicalText === currentDocument.logicalText) {
@@ -404,16 +369,18 @@ function prepareEdit(
       `Hashline edit for ${displayPath} is a no-op; the file was not written.`,
     );
   }
-  warnings.push(
-    `${displayPath}: preserved non-overlapping changes made after the tagged read.`,
-  );
+  if (recovered) {
+    warnings.push(
+      `${displayPath}: preserved non-overlapping changes made after the tagged read.`,
+    );
+  }
   return {
-    operations: resolved,
+    operations,
     oldDocument: currentDocument,
     newLogicalText: applied.logicalText,
     changedSpans: applied.changedSpans,
     recoveryWarnings: warnings,
-    recovered: true,
+    recovered,
     ...(applied.firstChangedLine !== undefined
       ? { firstChangedLine: applied.firstChangedLine }
       : {}),
@@ -653,16 +620,10 @@ async function applyPlan(
         file.section,
         file.finalNewlineMode,
       );
-      file.operations = prepared.operations;
-      file.oldDocument = prepared.oldDocument;
-      file.newLogicalText = prepared.newLogicalText;
-      file.changedSpans = prepared.changedSpans;
-      file.recoveryWarnings = prepared.recoveryWarnings;
-      if (prepared.firstChangedLine === undefined) {
-        delete file.firstChangedLine;
-      } else {
-        file.firstChangedLine = prepared.firstChangedLine;
-      }
+      // The file may have changed while waiting for the lock. Replace the
+      // entire preflight result, including the range-inheritance decision.
+      delete file.firstChangedLine;
+      Object.assign(file, prepared);
       const physical = encodePhysicalText(
         file.newLogicalText,
         file.oldDocument.lineEnding,
@@ -838,15 +799,10 @@ export default function registerEditTool(
     name: "edit",
     label: "edit",
     description:
-      "Edit tagged local text with structured line splices. Each file needs the path and the 16-character tag from read/edit. A splice starts at an original line, deletes deleteCount lines, then inserts newLines; omit unused fields. Replaced or deleted lines must have been displayed by the tagged read. When line numbers are uncertain or many lines look identical, anchor by oldText (exact current lines, unique in the file) with newText instead of counting.",
-    promptSnippet:
-      "Edit tagged text with structured original-coordinate line splices",
+      "Use each file's latest read/edit tag. Replace original lines by startLine + deleteCount or exact oldText. Supply newLines for either.",
+    promptSnippet: "Edit tagged files by line or exact text",
     promptGuidelines: [
-      "Use each file's own tag from read/edit; it authorizes only lines that read displayed.",
-      "Every replaced or deleted line must be displayed — reading only the range boundaries is insufficient.",
-      "Never count occurrences among identical lines: anchor by oldText (widened with a unique heading or neighbor) and newText; a splice with both tries coordinates first, then the text match.",
-      "Omit appendLines and finalNewline unless appending or changing the terminal newline; both require a read that displayed EOF.",
-      "On unseen-range errors, read the suggested ranges and retry with the returned tag.",
+      "Read the full target. For repeated text, use startLine with oldText. Copy the printed line number after locating the item within its section; do not count blank lines as items.",
     ],
     parameters: editSchema,
     outputSchema: editOutputSchema,

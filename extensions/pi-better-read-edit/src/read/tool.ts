@@ -26,31 +26,26 @@ import { isLineSelector } from "./selectors.ts";
 
 export const readSchema = Type.Object(
   {
-    path: Type.String({
-      description:
-        "Path, URL, GitHub PR URL, archive member (archive.zip:path), SQLite selector (db.sqlite:table), or local file to read",
-    }),
+    path: Type.String(),
     offset: Type.Optional(
       Type.Integer({
         minimum: 1,
-        description: "Line number to start reading from (1-indexed)",
+        description: "First line (1-based).",
       }),
     ),
     limit: Type.Optional(
       Type.Integer({
         minimum: 1,
-        description: "Maximum number of lines to read",
       }),
     ),
     selector: Type.Optional(
       Type.String({
-        description:
-          "Selector without leading colon: ranges like 5-20,40-60; raw; a safe SQLite table selector or archive member range",
+        description: "raw, SQLite table, archive member or line ranges.",
       }),
     ),
     ranges: Type.Optional(
       Type.String({
-        description: "Comma-separated line ranges, for example 5-20,40-60",
+        description: "e.g. 5-20,40-60",
       }),
     ),
   },
@@ -277,15 +272,11 @@ export default function registerReadTool(
   pi.registerTool({
     name: "read",
     label: "read",
-    description: `Read files and bounded projections. Exact eligible local UTF-8 text returns a [path#TAG] header and numbered lines for safe hashline editing. Directories, safe public URLs, saved HTML, PDFs, SQLite, archives, notebooks, and GitHub PRs remain untagged projections. Output is capped at ${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)}.`,
-    promptSnippet:
-      "Read tagged local text plus bounded directories, URLs, HTML, PDFs, SQLite, archives, notebooks, and GitHub PRs",
+    description:
+      "Read numbered local text with [path#TAG] for edit. Directories, URLs, PRs, HTML, PDFs, notebooks, archive.zip:member and db.sqlite:table are untagged.",
+    promptSnippet: "Read files, ranges or resources",
     promptGuidelines: [
-      "Use read for known local files and supported artifacts; use fffind for path discovery and ffgrep for broad text search.",
-      "Keep the [path#TAG] header from local text output: edit requires that exact session tag and only authorizes displayed lines.",
-      "Use selector/ranges such as 5-20,80-120 for precise disjoint ranges. Use selector=raw to bypass HTML extraction and tagging.",
-      "For read, use only one local selection mode: offset/limit, selector, or ranges. SQLite alone may combine selector with ranges.",
-      "Resource projections are deliberately untagged and cannot authorize file edits.",
+      "Use offset/limit, ranges or selector separately (SQLite allows selector + ranges).",
     ],
     parameters: readSchema,
     outputSchema: readOutputSchema,

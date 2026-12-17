@@ -237,9 +237,14 @@ describe("paired read and edit tools", () => {
       edit(`${header(tagged)}\nPUT 1.=1:\n+FIRST`),
       edit(`${header(tagged)}\nPUT 12.=12:\n+LAST`),
     ]);
-    expect(
-      [first, second].some((result) => result.details.recoveryWarnings),
-    ).toBe(true);
+    const recovered = [first, second].find(
+      (result) => result.details.recoveryWarnings,
+    );
+    // The second edit recovered under the lock. Only its two-line result
+    // window may authorize further edits, not the sibling's changed line.
+    expect(recovered?.details.hashlineAnchors[0].seenRanges).toEqual(
+      recovered === first ? [{ start: 1, end: 2 }] : [{ start: 11, end: 12 }],
+    );
     expect(await readFile(path, "utf8")).toBe(
       [
         "FIRST",
