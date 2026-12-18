@@ -10,6 +10,9 @@
  * authorizes an edit by the lines it displayed, so truncating a read result
  * would either authorize lines the model never saw or reject a valid edit.
  *
+ * `codemode` is also excluded: most oversized results are batched `tools.read`
+ * payloads carrying hashline anchors, and Pi already bounds codemode output.
+ *
  * Nested calls (those carrying `parentToolCallId`, such as a codemode script's
  * `tools.bash`) are left alone: the sandbox is where large output is meant to be
  * processed, and it can already receive up to 1 MiB.
@@ -28,6 +31,97 @@ type ContentPart = ToolResultEvent["content"][number];
 
 export const DEFAULT_OUTPUT_BUDGET = 10_000;
 const HEAD_SHARE = 0.6;
+/** Failed bash commands usually put diagnostics and stack traces near the end. */
+export const FAILED_BASH_HEAD_SHARE = 0.25;
+const PRUNE_PERSIST_MIN_CHARS = 500;
+
+// eslint-disable-next-line no-control-regex
+const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+// eslint-disable-next-line no-control-regex
+const ANSI_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+// eslint-disable-next-line no-control-regex
+const ANSI_SINGLE_RE = /\x1b[@-Z\\-_]/g;
+const PASSING_TEST_LINE_RE =
+  /^(?:\s*[✓✔]\s+.+|\s*PASS\s+.+|---\s+PASS:\s+.+|ok\s{2,}\S+\s+(?:\d+(?:\.\d+)?s|\(cached\)).*|\s*test\s+\S+\s+\.\.\.\s+ok\s*|\(pass\)\s+.+|\S+::\S+.*\s+PASSED(?:\s+\[\s*\d+%\])?\s*)$/;
+
+export interface BashPruneResult {
+  readonly text: string;
+  readonly savedChars: number;
+  readonly droppedPassingLines: number;
+  readonly strippedAnsi: boolean;
+  readonly collapsedCarriageReturns: boolean;
+}
+
+/**
+ * Strip ANSI escapes, collapse `\r` progress overwrites, drop passing-test
+ * lines from common runners (Vitest/Jest, Go, Rust, Bun, pytest), and compress
+ * excessive blank lines before applying the character ceiling.
+ */
+export function pruneBashOutput(raw: string): BashPruneResult {
+  const withoutAnsi = raw
+    .replace(ANSI_OSC_RE, "")
+    .replace(ANSI_CSI_RE, "")
+    .replace(ANSI_SINGLE_RE, "");
+  const strippedAnsi = withoutAnsi.length !== raw.length;
+
+  const normalizedNewlines = withoutAnsi.replace(/\r\n/g, "\n");
+  const lines = normalizedNewlines.split("\n");
+  let collapsedCarriageReturns = false;
+  let droppedPassingLines = 0;
+  const kept: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    if (line.includes("\r")) {
+      collapsedCarriageReturns = true;
+      const segments = line.split("\r");
+      let chosen = "";
+      for (let j = segments.length - 1; j >= 0; j--) {
+        if (segments[j]!.length > 0) {
+          chosen = segments[j]!;
+          break;
+        }
+      }
+      line = chosen;
+    }
+    if (PASSING_TEST_LINE_RE.test(line)) {
+      droppedPassingLines++;
+      continue;
+    }
+    kept.push(line);
+  }
+
+  const text = kept.join("\n").replace(/\n{3,}/g, "\n\n");
+  return {
+    text,
+    savedChars: Math.max(0, raw.length - text.length),
+    droppedPassingLines,
+    strippedAnsi,
+    collapsedCarriageReturns,
+  };
+}
+
+function shouldReportPrune(pruned: BashPruneResult): boolean {
+  return (
+    pruned.droppedPassingLines > 0 ||
+    pruned.savedChars >= PRUNE_PERSIST_MIN_CHARS
+  );
+}
+
+function formatPruneNote(pruned: BashPruneResult, fullPath?: string): string {
+  const parts: string[] = [];
+  if (pruned.droppedPassingLines > 0) {
+    parts.push(
+      `${pruned.droppedPassingLines.toLocaleString()} passing test line${pruned.droppedPassingLines === 1 ? "" : "s"} dropped`,
+    );
+  }
+  if (pruned.strippedAnsi) parts.push("ANSI stripped");
+  if (pruned.collapsedCarriageReturns)
+    parts.push("progress overwrites collapsed");
+  if (parts.length === 0) return "";
+  const where = fullPath ? ` — full output: ${fullPath}` : "";
+  return `\n\n[pruned: ${parts.join(", ")}, saved ${pruned.savedChars.toLocaleString()} chars${where}]`;
+}
 
 /** Tools whose full output can be re-obtained through a bounded re-query. */
 export function isCappedTool(toolName: string): boolean {
@@ -61,17 +155,21 @@ export function applyCeiling(
   text: string,
   budget: number,
   recovery: string,
+  headShare = HEAD_SHARE,
 ): { text: string; truncated: boolean } {
   if (text.length <= budget) return { text, truncated: false };
-  const headSize = Math.floor(budget * HEAD_SHARE);
+  const clampedShare = Math.min(1, Math.max(0, headShare));
+  const headSize = Math.floor(budget * clampedShare);
   const tailSize = budget - headSize;
   const dropped = text.length - headSize - tailSize;
   const marker =
     `\n\n… [ceiling: ${text.split("\n").length.toLocaleString()} lines / ` +
     `${text.length.toLocaleString()} chars total, ${dropped.toLocaleString()} omitted ` +
     `from the middle] …\n${recovery}\n\n`;
+  const head = headSize > 0 ? text.slice(0, headSize) : "";
+  const tail = tailSize > 0 ? text.slice(-tailSize) : "";
   return {
-    text: text.slice(0, headSize) + marker + text.slice(-tailSize),
+    text: head + marker + tail,
     truncated: true,
   };
 }
@@ -115,36 +213,54 @@ export default function registerOutputCeiling(pi: ExtensionAPI): void {
         if (part.type === "text") textParts.push(part.text);
         else otherParts.push(part);
       }
-      const text = textParts.join("\n");
+      const rawText = textParts.join("\n");
+      const isBash = event.toolName === "bash";
+      const pruned = isBash ? pruneBashOutput(rawText) : undefined;
+      const workingText = pruned ? pruned.text : rawText;
+      const reportPrune = pruned !== undefined && shouldReportPrune(pruned);
+      const needsCeiling = workingText.length > DEFAULT_OUTPUT_BUDGET;
 
       const input = event.input as { command?: unknown };
       const command = typeof input.command === "string" ? input.command : "";
-      const suppressed =
-        event.toolName === "bash"
-          ? stderrNote(command, event.isError, text.length)
-          : "";
+      const suppressed = isBash
+        ? stderrNote(command, event.isError, rawText.length)
+        : "";
 
-      if (text.length <= DEFAULT_OUTPUT_BUDGET) {
-        if (!suppressed) return;
-        return {
-          content: [
-            { type: "text" as const, text: text + suppressed },
-            ...otherParts,
-          ],
-        };
+      if (
+        !needsCeiling &&
+        !reportPrune &&
+        (pruned?.savedChars ?? 0) === 0 &&
+        !suppressed
+      ) {
+        return;
       }
 
-      const fullPath = await writeFullOutput(text);
-      const { text: capped } = applyCeiling(
-        text,
-        DEFAULT_OUTPUT_BUDGET,
-        recoveryHint(event.toolName, fullPath),
-      );
+      const fullPath =
+        needsCeiling || reportPrune
+          ? await writeFullOutput(rawText)
+          : undefined;
+
+      let finalText: string;
+      if (needsCeiling) {
+        const headShare =
+          isBash && event.isError ? FAILED_BASH_HEAD_SHARE : HEAD_SHARE;
+        const { text: capped } = applyCeiling(
+          workingText,
+          DEFAULT_OUTPUT_BUDGET,
+          recoveryHint(event.toolName, fullPath),
+          headShare,
+        );
+        finalText =
+          capped + (reportPrune ? formatPruneNote(pruned!) : "") + suppressed;
+      } else {
+        finalText =
+          workingText +
+          (reportPrune ? formatPruneNote(pruned!, fullPath) : "") +
+          suppressed;
+      }
+
       const result: ToolResultEventResult = {
-        content: [
-          { type: "text" as const, text: capped + suppressed },
-          ...otherParts,
-        ],
+        content: [{ type: "text" as const, text: finalText }, ...otherParts],
       };
       // Replacing `content` without carrying `structuredContent` drops it for
       // codemode scripts, which receive the structured value instead of text.

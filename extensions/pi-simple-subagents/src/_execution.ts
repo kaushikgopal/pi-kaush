@@ -23,9 +23,12 @@ const defaultScheduler: TimerScheduler = {
 
 export interface SubagentIsolationOptions {
   readonly noExtensions?: boolean;
+  /** Extra extension paths/specs loaded when `noExtensions` is true (bounded runs only). */
+  readonly extensions?: readonly string[];
   readonly noSkills?: boolean;
   readonly noContextFiles?: boolean;
   readonly noPromptTemplates?: boolean;
+  readonly noThemes?: boolean;
   readonly noMcp?: boolean;
 }
 
@@ -36,11 +39,21 @@ export function buildSubagentIsolationArgs(
 ): string[] {
   if (!isolation) return [];
   const args: string[] = [];
-  if (isolation.noExtensions)
+  if (isolation.noExtensions) {
+    const seen = new Set<string>([extensionEntrypoint]);
     args.push("--no-extensions", "--extension", extensionEntrypoint);
+    for (const ext of isolation.extensions ?? []) {
+      const trimmed = ext.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        args.push("--extension", trimmed);
+      }
+    }
+  }
   if (isolation.noSkills) args.push("--no-skills");
   if (isolation.noContextFiles) args.push("--no-context-files");
   if (isolation.noPromptTemplates) args.push("--no-prompt-templates");
+  if (isolation.noThemes) args.push("--no-themes");
   if (isolation.noMcp) args.push("--no-mcp");
   return args;
 }

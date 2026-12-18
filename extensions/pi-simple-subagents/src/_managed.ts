@@ -165,6 +165,7 @@ export interface ManagedWorkerView {
   readonly attempts: readonly ManagedAttempt[];
   readonly lifecycle: ManagedLifecycle;
   readonly live: boolean;
+  readonly holdsSlot?: boolean;
   readonly childState?: ChildWorkerState;
   readonly hostKind: ManagedHostKind;
   readonly placement?: ManagedPlacement;
@@ -449,6 +450,8 @@ export function deriveAssignmentView(input: {
 
 /** One held subagent slot; moves to a new gate when the session rebinds after reload. */
 interface SlotLease {
+  /** True while this lease owns a slot on its gate (optional for pre-reload leases). */
+  isHeld?(): boolean;
   /** Gives the slot back. Idempotent. */
   release(): void;
   /** Gives the slot back to its current gate and holds one in `gate` instead. */
@@ -461,6 +464,9 @@ function leaseSlot(
 ): SlotLease {
   let current: (() => void) | undefined = release;
   const lease: SlotLease = {
+    isHeld() {
+      return current !== undefined;
+    },
     release() {
       if (!current) return;
       const giveBack = current;
@@ -501,7 +507,7 @@ type ExitIntent =
 interface LiveWorker {
   readonly bootId: string;
   readonly process: ManagedHostProcess;
-  readonly lease: SlotLease;
+  lease: SlotLease;
   intent: ExitIntent;
   readonly exitHandled: Promise<void>;
 }
@@ -661,6 +667,7 @@ class ManagedRuntimeImpl implements ManagedRuntime {
     if (!path.isAbsolute(launch.cwd))
       throw new ManagedError("invalid", "Managed worker cwd must be absolute.");
 
+    this.assertLiveWorkerCapacity();
     const lease = await this.reserveSlot(signal);
     const handle = `mw-${this.ports.randomId()}`;
     const paths = managedPaths(path.join(this.parentDir, handle));
@@ -838,21 +845,47 @@ class ManagedRuntimeImpl implements ManagedRuntime {
     const config = this.ownedConfig(handle);
     if (!message.trim())
       throw new ManagedError("invalid", "Message must not be empty.");
-    if (!this.state.live.has(handle) || config.lifecycle !== "running")
+    const worker = this.state.live.get(handle);
+    if (!worker || config.lifecycle !== "running")
       throw new ManagedError(
         "not_running",
         `Managed worker ${handle} is ${config.lifecycle}; resume it before sending.`,
       );
+    let reacquired: SlotLease | undefined;
+    if (!this.isLeaseHeld(worker)) {
+      const { gate } = this.state.binding;
+      let release = gate.tryAcquire();
+      if (!release) {
+        this.reclaimIdleSlots();
+        release = gate.tryAcquire();
+      }
+      if (!release)
+        throw new ManagedError(
+          "capacity",
+          `No subagent slot is free (${gate.status.active}/${gate.status.limit} in use) to wake idle worker ${handle}. Stop a busy worker or wait for work to finish.`,
+        );
+      reacquired = leaseSlot(release, this.state.leases);
+      worker.lease = reacquired;
+    }
     const assignmentId = `a-${this.ports.randomId()}`;
-    const enqueued = this.enqueue(config, {
-      kind: "assignment",
-      id: `m-${this.ports.randomId()}`,
-      assignmentId,
-      delivery,
-      text: message,
-      createdAt: this.ports.now(),
-    });
-    if (enqueued.kind === "inboxWriteFailed") throw enqueued.error;
+    let enqueued: Exclude<ManagedEnqueueResult, { kind: "configWriteFailed" }>;
+    try {
+      enqueued = this.enqueue(config, {
+        kind: "assignment",
+        id: `m-${this.ports.randomId()}`,
+        assignmentId,
+        delivery,
+        text: message,
+        createdAt: this.ports.now(),
+      });
+    } catch (error) {
+      reacquired?.release();
+      throw error;
+    }
+    if (enqueued.kind === "inboxWriteFailed") {
+      reacquired?.release();
+      throw enqueued.error;
+    }
     return { assignmentId, state: "queued" };
   }
 
@@ -877,7 +910,10 @@ class ManagedRuntimeImpl implements ManagedRuntime {
       // A worker relaunching on a fallback model still owes this assignment,
       // so the failed attempt's terminal state must not escape, even on timeout.
       const relaunching = view.terminal && isRelaunching(snapshot);
-      if (view.terminal && !relaunching) return view;
+      if (view.terminal && !relaunching) {
+        this.releaseIfIdle(handle, snapshot.status);
+        return view;
+      }
       if (deadline !== undefined && this.ports.now() >= deadline) {
         if (!relaunching) return { ...view, waitTimedOut: true };
         const { outcome: _outcome, endedAt: _endedAt, ...pending } = view;
@@ -958,13 +994,56 @@ class ManagedRuntimeImpl implements ManagedRuntime {
 
   // ----------------------------------------------------------- internals
 
+  private isLeaseHeld(worker: LiveWorker): boolean {
+    return worker.lease.isHeld?.() ?? true;
+  }
+
+  private releaseIfIdle(
+    handle: string,
+    preReadStatus?: ChildStatus | null,
+  ): boolean {
+    const worker = this.state.live.get(handle);
+    if (!worker || !this.isLeaseHeld(worker)) return false;
+    if (worker.intent.kind === "planned" || this.state.relaunching.has(handle))
+      return false;
+    const status =
+      preReadStatus === undefined
+        ? readChildStatus(managedPaths(this.dirOf(handle)).status)
+        : preReadStatus;
+    if (
+      !status ||
+      status.bootId !== worker.bootId ||
+      status.state !== "idle" ||
+      status.queue.length > 0 ||
+      status.activeAssignmentId !== undefined
+    )
+      return false;
+    const config = this.readOwned(handle);
+    if (!config || status.ackedSeq < config.nextSeq - 1) return false;
+    worker.lease.release();
+    return true;
+  }
+
+  private reclaimIdleSlots(): void {
+    for (const handle of this.state.live.keys()) this.releaseIfIdle(handle);
+  }
+
+  private assertLiveWorkerCapacity(): void {
+    const maxLiveWorkers = this.limits.maxConcurrency * 2;
+    if (this.state.live.size >= maxLiveWorkers)
+      throw new ManagedError(
+        "capacity",
+        `Live interactive worker limit reached (${this.state.live.size}/${maxLiveWorkers}). Stop an idle or running worker before starting another.`,
+      );
+  }
+
   private async reserveSlot(signal?: AbortSignal): Promise<SlotLease> {
     const { gate } = this.state.binding;
-    // Fail fast: an idle worker holds its slot indefinitely, so waiting could never end.
+    if (gate.status.available < 1) this.reclaimIdleSlots();
     if (gate.status.available < 1)
       throw new ManagedError(
         "capacity",
-        `No subagent slot is free (${gate.status.active}/${gate.status.limit} in use). Stop a managed worker or wait for bounded work to finish.`,
+        `No subagent slot is free (${gate.status.active}/${gate.status.limit} in use). Stop a busy managed worker or wait for active work to finish.`,
       );
     let release: () => void;
     try {
@@ -979,6 +1058,7 @@ class ManagedRuntimeImpl implements ManagedRuntime {
   }
 
   private async resumeIdle(config: ManagedConfig): Promise<void> {
+    this.assertLiveWorkerCapacity();
     const lease = await this.reserveSlot();
     try {
       await this.awaitPreviousBootExit(config);
@@ -1386,8 +1466,17 @@ class ManagedRuntimeImpl implements ManagedRuntime {
         }
         running = verdict.kind === "running";
         this.checkStatusReport(handle, status);
+        if (
+          !this.releaseIfIdle(handle, status) &&
+          status.state === "busy" &&
+          !this.isLeaseHeld(worker)
+        ) {
+          // Best-effort re-acquire if the user started work directly in the pane.
+          const release = this.state.binding.gate.tryAcquire();
+          if (release) worker.lease = leaseSlot(release, this.state.leases);
+        }
       }
-      // Idle workers are checked rarely; their only job is noticing a self-stop.
+      // Idle workers are checked rarely; their only job is noticing a self-stop or waking up.
       await this.ports.sleep(
         running ? this.ports.pollMs : this.ports.pollMs * 5,
       );
@@ -1575,7 +1664,8 @@ class ManagedRuntimeImpl implements ManagedRuntime {
     const { config, paths } = snapshot;
     const raw = snapshot.status;
     const status = raw?.sessionId === config.sessionId ? raw : undefined;
-    const live = snapshot.liveBootId !== undefined;
+    const liveWorker = this.state.live.get(config.handle);
+    const live = liveWorker !== undefined;
     const inboxText = lazyInboxText(paths);
     const recent = (status?.assignments ?? [])
       .slice(-ASSIGNMENT_PREVIEW_COUNT)
@@ -1611,6 +1701,7 @@ class ManagedRuntimeImpl implements ManagedRuntime {
       recentAssignments: recent,
       ...(config.launch.profile ? { profile: config.launch.profile } : {}),
       ...(model ? { model } : {}),
+      ...(liveWorker ? { holdsSlot: this.isLeaseHeld(liveWorker) } : {}),
       ...(live && status ? { childState: status.state } : {}),
       ...(config.placement ? { placement: config.placement } : {}),
       ...(status?.sessionFile ? { sessionFile: status.sessionFile } : {}),

@@ -214,7 +214,10 @@ describe("command boundary", () => {
     });
     await harness.btw("   ");
     expect(harness.notifications).toEqual([
-      { message: "Usage: /btw <question>", level: "warning" },
+      {
+        message: "Usage: /btw [--ro|--read-only] [--model <spec>] <question>",
+        level: "warning",
+      },
     ]);
   });
 
@@ -502,6 +505,66 @@ describe("Rex", () => {
     },
   );
 
+  test("passes --exclude-tools and --model for --ro and --model flags, honoring -- terminator", async () => {
+    let splitArgs: string[] = [];
+    const harness = createHarness(async (_command, args) => {
+      splitArgs = args;
+      return {
+        code: 0,
+        stdout: JSON.stringify({ block_ids: ["rex-block"] }),
+        stderr: "",
+      };
+    });
+    await harness.btw(
+      "--ro --model openai-codex/gpt-6-luna -- --read-only literal",
+    );
+    const forkIdx = splitArgs.indexOf("--fork");
+    expect(splitArgs.slice(forkIdx)).toEqual([
+      "--fork",
+      sessionFile,
+      "--exclude-tools",
+      "edit,write,bash,subagent",
+      "--model",
+      "openai-codex/gpt-6-luna",
+      "--",
+      "--read-only literal",
+    ]);
+  });
+
+  test("writes long or multiline prompts to a 0600 temp file in Rex and cleans up on failure", async () => {
+    let splitArgs: string[] = [];
+    let promptFile: string | undefined;
+    const harness = createHarness(async (_command, args) => {
+      splitArgs = args;
+      const shIdx = args.indexOf("sh");
+      promptFile = args[shIdx + 4];
+      return {
+        code: 0,
+        stdout: JSON.stringify({ block_ids: ["rex-block"] }),
+        stderr: "",
+      };
+    });
+    try {
+      const multiline = "@first line\nsecond line";
+      await harness.btw(multiline);
+      expect(splitArgs).toContain("sh");
+      expect(promptFile).toBeDefined();
+      expect(readFileSync(promptFile!, "utf8")).toBe(" " + multiline);
+    } finally {
+      if (promptFile) rmSync(promptFile, { force: true });
+    }
+
+    let failedFile: string | undefined;
+    const failed = createHarness(async (_command, args) => {
+      const shIdx = args.indexOf("sh");
+      failedFile = args[shIdx + 4];
+      return { code: 1, stdout: "", stderr: "boom" };
+    });
+    await failed.btw("x".repeat(5_000));
+    expect(failedFile).toBeDefined();
+    expect(existsSync(failedFile!)).toBe(false);
+  });
+
   test("reports Rex split failures and malformed JSON", async () => {
     const failed = createHarness(async () => ({
       code: 1,
@@ -561,6 +624,20 @@ describe("Rex", () => {
       "Herdr or Rex is unavailable",
     );
   });
+
+  test("refuses --read-only and --model in hostless fallback instead of silently dropping them", async () => {
+    vi.stubEnv("REX_SESSION", "");
+    vi.stubEnv("REX_BLOCK", "");
+    const harness = createHarness(async () => {
+      throw new Error("must not launch");
+    });
+    await harness.btw("--read-only check diff");
+    expect(harness.forks).toHaveLength(0);
+    expect(harness.notifications.at(-1)).toMatchObject({
+      level: "warning",
+      message: expect.stringContaining("require Herdr or Rex"),
+    });
+  });
 });
 
 describe("Herdr", () => {
@@ -619,6 +696,24 @@ describe("Herdr", () => {
       message: `Opened a Herdr side session (${agentName}) and sent the question.`,
       level: "info",
     });
+  });
+
+  test("forwards --read-only and --model=spec to Herdr agent start", async () => {
+    const calls: string[][] = [];
+    const harness = createHarness(async (_command, args) => {
+      calls.push(args);
+      return args[0] === "pane" ? paneSplit() : success();
+    });
+    await harness.btw("--read-only --model=google/gemini-4-neon inspect logs");
+    expect(calls[1]?.slice(-6)).toEqual([
+      "--fork",
+      sessionFile,
+      "--exclude-tools",
+      "edit,write,bash,subagent",
+      "--model",
+      "google/gemini-4-neon",
+    ]);
+    expect(calls[2]?.at(-1)).toBe("inspect logs");
   });
 
   test("reads the current scope for each Herdr split", async () => {

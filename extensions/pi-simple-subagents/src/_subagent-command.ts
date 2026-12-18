@@ -160,9 +160,11 @@ function parseIsolation(value: unknown): ManagedIsolationOptions | undefined {
   if (!isPlainRecord(value)) return undefined;
   return definedFields({
     noExtensions: booleanValue(value.noExtensions),
+    extensions: stringArray(value.extensions),
     noSkills: booleanValue(value.noSkills),
     noContextFiles: booleanValue(value.noContextFiles),
     noPromptTemplates: booleanValue(value.noPromptTemplates),
+    noThemes: booleanValue(value.noThemes),
     noMcp: booleanValue(value.noMcp),
   });
 }

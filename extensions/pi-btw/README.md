@@ -24,7 +24,13 @@ pi -e ./extensions/pi-btw/src/index.ts
 
 ```text
 /btw investigate the failing integration test
+/btw --ro --model openai-codex/gpt-6-luna check why the cache missed
 ```
+
+Optional leading flags (hosted Herdr/Rex sessions only; use `--` to end flag parsing):
+
+- `--ro` / `--read-only`: launches Pi with `--exclude-tools edit,write,bash,subagent`.
+- `--model <spec>` (or `--model=<spec>`): launches Pi with `--model <spec>`.
 
 ### Inside Herdr
 
@@ -53,7 +59,7 @@ Use Pi's built-in `/resume` picker to switch back to the original or move among 
 - `/btw` requires at least one completed response. It is rejected in a brand-new session because there is no useful conversation checkpoint to fork.
 - Without Herdr or Rex, the current agent must be idle and the conversation must contain an entry to fork.
 - Herdr and Rex sessions share the same working directory and files. Simultaneous edits can conflict.
-- The question and scope value may be briefly visible in local process arguments. Herdr passes the scope with `--env`; Rex passes it with `env`. A pool is not a security boundary.
+- Short single-line questions and the scope value may be briefly visible in local process arguments. In Rex, prompts longer than 4,096 characters or containing newlines are passed via a `0600` temp file that the child shell removes before `exec`ing Pi. Herdr passes the scope with `--env`; Rex passes it with `env`. A pool is not a security boundary.
 - A Herdr pane or Rex block is retained after startup failure so its terminal can be inspected.
 - Herdr receives the current trimmed scope through `herdr pane split --env`, including an empty value for the default pool. Rex receives the parent scope in the child environment or clears it when unscoped. The Rex CLI inherits Pi's process environment; a new Rex block uses the Rex server's login-shell environment. The extension explicitly sets selected Pi settings and the intercom pool, not credential variables.
 

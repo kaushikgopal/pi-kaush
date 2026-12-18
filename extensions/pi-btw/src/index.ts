@@ -5,12 +5,17 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 
 const HERDR_TIMEOUT_MS = 15_000;
 const HERDR_BUSY_RETRIES = 30;
 const HERDR_BUSY_DELAY_MS = 100;
 const REX_TIMEOUT_MS = 15_000;
+const REX_INLINE_PROMPT_LIMIT = 4_096;
+const READ_ONLY_EXCLUDE_TOOLS = "edit,write,bash,subagent";
+const USAGE = "Usage: /btw [--ro|--read-only] [--model <spec>] <question>";
 const REX_FORWARD_ENV_KEYS = [
   "PI_CODING_AGENT_DIR",
   "PI_PACKAGE_DIR",
@@ -30,6 +35,66 @@ type SessionTarget = {
   flag: "--fork" | "--session";
   path: string;
 };
+
+type BtwOptions = {
+  readOnly: boolean;
+  model?: string;
+};
+
+type ParsedBtwArgs =
+  | ({ ok: true; prompt: string } & BtwOptions)
+  | { ok: false; error: string };
+
+function parseBtwArgs(raw: string): ParsedBtwArgs {
+  let rest = raw.trimStart();
+  let readOnly = false;
+  let model: string | undefined;
+
+  while (rest.length > 0) {
+    if (rest === "--" || /^--\s/.test(rest)) {
+      rest = rest.slice(2).trimStart();
+      break;
+    }
+    if (/^--(?:ro|read-only)(?:\s|$)/.test(rest)) {
+      readOnly = true;
+      rest = rest.replace(/^--(?:ro|read-only)\s*/, "");
+      continue;
+    }
+    const inlineModel = rest.match(/^--model=(\S*)(?:\s+([\s\S]*)|$)/);
+    if (inlineModel) {
+      const value = inlineModel[1] ?? "";
+      if (!value) return { ok: false, error: USAGE };
+      model = value;
+      rest = (inlineModel[2] ?? "").trimStart();
+      continue;
+    }
+    if (/^--model(?:\s|$)/.test(rest)) {
+      const after = rest.replace(/^--model\s*/, "");
+      const next = after.match(/^(\S+)(?:\s+([\s\S]*)|$)/);
+      if (!next?.[1] || next[1] === "--") return { ok: false, error: USAGE };
+      model = next[1];
+      rest = (next[2] ?? "").trimStart();
+      continue;
+    }
+    break;
+  }
+
+  const prompt = rest.trim();
+  if (!prompt) return { ok: false, error: USAGE };
+  return {
+    ok: true,
+    readOnly,
+    ...(model !== undefined ? { model } : {}),
+    prompt,
+  };
+}
+
+function piLaunchOptions(options: BtwOptions): string[] {
+  const args: string[] = [];
+  if (options.readOnly) args.push("--exclude-tools", READ_ONLY_EXCLUDE_TOOLS);
+  if (options.model) args.push("--model", options.model);
+  return args;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -122,16 +187,22 @@ function rexPrompt(prompt: string): string {
   return prompt.startsWith("@") ? ` ${prompt}` : prompt;
 }
 
+function needsRexPromptFile(prompt: string): boolean {
+  return prompt.length > REX_INLINE_PROMPT_LIMIT || /[\r\n]/.test(prompt);
+}
+
 async function launchRex(
   pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
   host: { bin: string; session: string; block: string },
   sessionTarget: SessionTarget,
   prompt: string,
+  options: BtwOptions,
 ): Promise<LaunchResult> {
   const forwardEnv = rexForwardEnvironment();
   const invocation = getPiInvocation();
-  const command = [
+  const normalizedPrompt = rexPrompt(prompt);
+  const baseCommand = [
     "env",
     ...rexIntercomScopeEnvironment(),
     ...Object.entries(forwardEnv).map(([key, value]) => `${key}=${value}`),
@@ -139,9 +210,35 @@ async function launchRex(
     ...invocation.args,
     sessionTarget.flag,
     sessionTarget.path,
-    "--",
-    rexPrompt(prompt),
+    ...piLaunchOptions(options),
   ];
+
+  let promptFile: string | undefined;
+  let command: string[];
+  if (needsRexPromptFile(normalizedPrompt)) {
+    promptFile = join(tmpdir(), `pi-btw-prompt-${randomUUID()}.txt`);
+    try {
+      await writeFile(promptFile, normalizedPrompt, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `Could not write prompt file: ${errorMessage(error)}`,
+      };
+    }
+    command = [
+      "sh",
+      "-c",
+      'f=$1; shift; p=$(cat "$f"); rm -f "$f"; exec "$@" -- "$p"',
+      "_",
+      promptFile,
+      ...baseCommand,
+    ];
+  } else {
+    command = [...baseCommand, "--", normalizedPrompt];
+  }
 
   let split: ExecResult;
   try {
@@ -166,11 +263,15 @@ async function launchRex(
       { timeout: REX_TIMEOUT_MS },
     );
   } catch (error) {
+    if (promptFile) await unlink(promptFile).catch(() => {});
     return { ok: false, reason: errorMessage(error) };
   }
 
   const failure = execFailure(split, "Rex split failed");
-  if (failure) return { ok: false, reason: failure };
+  if (failure) {
+    if (promptFile) await unlink(promptFile).catch(() => {});
+    return { ok: false, reason: failure };
+  }
 
   try {
     const response = JSON.parse(split.stdout) as {
@@ -198,6 +299,7 @@ async function launchHerdr(
   ctx: ExtensionCommandContext,
   sessionTarget: SessionTarget,
   prompt: string,
+  options: BtwOptions,
 ): Promise<LaunchResult> {
   if (!process.env.HERDR_PANE_ID) {
     return {
@@ -261,6 +363,7 @@ async function launchHerdr(
     "--",
     sessionTarget.flag,
     sessionTarget.path,
+    ...piLaunchOptions(options),
   ];
 
   let start: ExecResult | undefined;
@@ -398,11 +501,17 @@ async function runBtw(
   args: string,
   activeRunBaseLeafId: string | null | undefined,
 ): Promise<void> {
-  const prompt = args.trim();
-  if (!prompt) {
-    ctx.ui.notify("Usage: /btw <question>", "warning");
+  const parsed = parseBtwArgs(args);
+  if (!parsed.ok) {
+    ctx.ui.notify(parsed.error, "warning");
     return;
   }
+  const { prompt, readOnly, model } = parsed;
+  const options: BtwOptions = {
+    readOnly,
+    ...(model !== undefined ? { model } : {}),
+  };
+
   if (ctx.mode !== "tui") {
     ctx.ui.notify("/btw requires an interactive Pi session.", "warning");
     return;
@@ -414,8 +523,8 @@ async function runBtw(
 
     const hostName = rex ? "Rex" : "Herdr";
     const result = rex
-      ? await launchRex(pi, ctx, rex, sessionTarget, prompt)
-      : await launchHerdr(pi, ctx, sessionTarget, prompt);
+      ? await launchRex(pi, ctx, rex, sessionTarget, prompt, options)
+      : await launchHerdr(pi, ctx, sessionTarget, prompt, options);
     if (!result.ok) {
       ctx.ui.notify(`Failed to open side session: ${result.reason}`, "error");
       return;
@@ -428,6 +537,13 @@ async function runBtw(
     return;
   }
 
+  if (readOnly || model !== undefined) {
+    ctx.ui.notify(
+      "--read-only and --model require Herdr or Rex and are not applied to an in-place fork.",
+      "warning",
+    );
+    return;
+  }
   if (!ctx.isIdle()) {
     ctx.ui.notify(
       "Wait for the current response to finish before using /btw without Herdr or Rex.",
@@ -449,7 +565,8 @@ export default function piBtw(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("btw", {
-    description: "Ask a question in a fork of the current Pi session.",
+    description:
+      "Ask a question in a fork of the current Pi session (supports --ro/--read-only and --model <spec> in Herdr/Rex).",
     handler: (args, ctx) => runBtw(pi, ctx, args, activeRunBaseLeafId),
   });
 }

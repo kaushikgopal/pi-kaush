@@ -29,6 +29,13 @@ export class SessionConcurrencyGate {
     };
   }
 
+  /** Synchronously takes a slot if one is immediately free and the gate is open. */
+  tryAcquire(): (() => void) | undefined {
+    if (this.closedError || this.active >= this.limit) return undefined;
+    this.active++;
+    return this.createRelease();
+  }
+
   acquire(signal?: AbortSignal): Promise<() => void> {
     if (this.closedError) return Promise.reject(new Error(this.closedError));
     if (signal?.aborted)

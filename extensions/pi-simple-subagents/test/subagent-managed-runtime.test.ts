@@ -555,7 +555,7 @@ describe("managed runtime lifecycle", () => {
     expect(host.last.prompts[0]).toContain(
       `[Managed assignment ${assignmentId}]`,
     );
-    expect(gate.status.active).toBe(1);
+    expect(gate.status.active).toBe(0);
 
     const args = host.last.request.args;
     expect(args.slice(0, 2)).toEqual(["--mode", "rpc"]);
@@ -981,19 +981,67 @@ describe("managed runtime lifecycle", () => {
 });
 
 describe("managed runtime capacity and ownership", () => {
-  test("idle workers hold their slot and spawn fails fast without capacity", async () => {
-    const { runtime, gate } = setup({ limits: { maxConcurrency: 1 } });
-    const { handle } = await runtime.spawn(launch());
-    await runtime.wait(handle, { timeoutMs: 2_000 });
+  test("busy workers block spawn, idle workers release their slot and re-acquire on send, up to 2x live cap", async () => {
+    const firstGate = deferred();
+    const { runtime, gate, host } = setup({ limits: { maxConcurrency: 1 } });
+    host.behavior = (prompt) =>
+      prompt.includes("hold")
+        ? [
+            { kind: "until", promise: firstGate.promise },
+            { kind: "text", text: "done" },
+          ]
+        : [{ kind: "text", text: "done" }];
+    const { handle: h1 } = await runtime.spawn(launch({ task: "hold first" }));
+    await host.workers[0]!.waitUntilRunning();
     expect(gate.status).toMatchObject({ active: 1, available: 0 });
-    await expectCode(runtime.spawn(launch()), "capacity");
+    await expectCode(runtime.spawn(launch({ task: "second" })), "capacity");
 
-    const stopped = await runtime.stop(handle);
+    // Once h1 finishes, wait() releases its idle slot immediately.
+    firstGate.resolve();
+    await runtime.wait(h1, { timeoutMs: 2_000 });
+    expect(gate.status).toMatchObject({ active: 0, available: 1 });
+    expect(runtime.status(h1).holdsSlot).toBe(false);
+
+    // A second worker can now spawn while h1 stays live and idle.
+    const secondGate = deferred();
+    host.behavior = (prompt) =>
+      prompt.includes("hold")
+        ? [
+            { kind: "until", promise: secondGate.promise },
+            { kind: "text", text: "done" },
+          ]
+        : [{ kind: "text", text: "done" }];
+    const { handle: h2 } = await runtime.spawn(launch({ task: "hold second" }));
+    await host.workers[1]!.waitUntilRunning();
+    expect(gate.status).toMatchObject({ active: 1, available: 0 });
+
+    // Waking idle h1 while h2 holds the sole slot fails fast with capacity.
+    expect(() => runtime.send(h1, "wake up")).toThrow(ManagedError);
+    try {
+      runtime.send(h1, "wake up");
+    } catch (error) {
+      expect((error as ManagedError).code).toBe("capacity");
+    }
+
+    // Even once h2 is idle, maxLiveWorkers (2 * maxConcurrency = 2) blocks a 3rd live worker.
+    secondGate.resolve();
+    await runtime.wait(h2, { timeoutMs: 2_000 });
+    expect(gate.status).toMatchObject({ active: 0, available: 1 });
+    await expectCode(runtime.spawn(launch({ task: "third" })), "capacity");
+
+    // Waking idle h1 now succeeds and re-acquires the slot until it completes.
+    const { assignmentId } = runtime.send(h1, "quick follow-up");
+    expect(gate.status).toMatchObject({ active: 1, available: 0 });
+    await runtime.wait(h1, { assignmentId, timeoutMs: 2_000 });
+    expect(gate.status).toMatchObject({ active: 0, available: 1 });
+
+    const stopped = await runtime.stop(h1);
     expect(stopped).toMatchObject({ lifecycle: "stopped", live: false });
     expect(gate.status.active).toBe(0);
     expect(
-      fs.existsSync(path.join(stopped.dir, "session", `${handle}.jsonl`)),
+      fs.existsSync(path.join(stopped.dir, "session", `${h1}.jsonl`)),
     ).toBe(true);
+    await runtime.stop(h2);
   });
 
   test("only depth-0 parents may spawn depth-1 workers they own", async () => {
@@ -1052,8 +1100,14 @@ describe("managed runtime capacity and ownership", () => {
   });
 
   test("rebinding after reload keeps the same runtime and moves live slots to the new gate", async () => {
-    const { runtime, gate, agentDir, limits } = setup();
+    const { runtime, gate, host, agentDir, limits } = setup();
+    const hold = deferred();
+    host.behavior = () => [
+      { kind: "until", promise: hold.promise },
+      { kind: "text", text: "done" },
+    ];
     const { handle } = await runtime.spawn(launch());
+    await host.last.waitUntilRunning();
     const nextGate = new SessionConcurrencyGate(2);
     const rebound = getManagedRuntime({
       parentSessionId: "parent-session",
@@ -1064,14 +1118,22 @@ describe("managed runtime capacity and ownership", () => {
     expect(rebound).toBe(runtime);
     expect(gate.status.active).toBe(0);
     expect(nextGate.status.active).toBe(1);
+    hold.resolve();
     await runtime.stop(handle);
     await tick();
     expect(nextGate.status.active).toBe(0);
   });
 
   test("a /reload with a new gate moves live slots to it", async () => {
-    const { runtime, gate, agentDir, limits, parentSessionId, ports } = setup();
+    const { runtime, gate, host, agentDir, limits, parentSessionId, ports } =
+      setup();
+    const hold = deferred();
+    host.behavior = () => [
+      { kind: "until", promise: hold.promise },
+      { kind: "text", text: "done" },
+    ];
     const { handle } = await runtime.spawn(launch());
+    await host.last.waitUntilRunning();
     vi.resetModules();
     const fresh = await import("../src/_managed.ts");
     const nextGate = new SessionConcurrencyGate(2);
@@ -1085,6 +1147,7 @@ describe("managed runtime capacity and ownership", () => {
     expect(reloaded).not.toBe(runtime);
     expect(gate.status.active).toBe(0);
     expect(nextGate.status.active).toBe(1);
+    hold.resolve();
     await reloaded.stop(handle);
     await tick();
     expect(nextGate.status.active).toBe(0);
@@ -1285,7 +1348,7 @@ describe("managed runtime suspend, exit, and restore", () => {
       live: true,
       lastError: expect.stringContaining("close failed"),
     });
-    expect(gate.status.active).toBe(1);
+    expect(gate.status.active).toBe(0);
     expect(host.last.terminated).toBe(false);
 
     host.last.process.terminate = terminate;
@@ -1866,13 +1929,15 @@ describe("managed runtime result listing", () => {
     });
     expect(host.workers).toHaveLength(1);
     expect(host.last.prompts).toHaveLength(prompts);
-    expect(gate.status.active).toBe(1);
+    expect(gate.status.active).toBe(0);
 
     reloaded.send(handle, "after reload");
+    expect(gate.status.active).toBe(1);
     expect(await reloaded.wait(handle, { timeoutMs: 2_000 })).toMatchObject({
       state: "completed",
       outcome: { result: "done: after reload" },
     });
+    expect(gate.status.active).toBe(0);
     expect(host.workers).toHaveLength(1);
     await reloaded.stop(handle);
     expect(gate.status.active).toBe(0);
@@ -1882,7 +1947,7 @@ describe("managed runtime result listing", () => {
     const { runtime, host, gate } = setup();
     const { handle, assignmentId } = await runtime.spawn(launch());
     await runtime.wait(handle, { assignmentId, timeoutMs: 2_000 });
-    expect(gate.status.active).toBe(1);
+    expect(gate.status.active).toBe(0);
 
     host.last.quit();
     await waitFor(() => runtime.status(handle).lifecycle === "exited");

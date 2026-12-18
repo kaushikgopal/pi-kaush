@@ -62,6 +62,8 @@ describe("buildChildArgs", () => {
       "--no-extensions",
       "--extension",
       "/pkg/src/index.ts",
+      "--no-prompt-templates",
+      "--no-themes",
       "--no-mcp",
       "--model",
       "provider/model",
@@ -90,8 +92,44 @@ describe("buildChildArgs", () => {
       "json",
       "-p",
       "--no-session",
+      "--no-prompt-templates",
+      "--no-themes",
       "--tools",
       "grep,yield",
+      "--append-system-prompt",
+      "/p",
+      "Task: t",
+    ]);
+  });
+
+  test("deduplicates isolation.extensions and allows opting out of default lean flags", () => {
+    expect(
+      buildChildArgs({
+        agent,
+        task: "t",
+        isolation: {
+          noExtensions: true,
+          extensions: ["/ext/a.ts", "/pkg/src/index.ts", "/ext/a.ts", "  "],
+          noThemes: false,
+          noPromptTemplates: false,
+        },
+        promptPath: "/p",
+        depth: 1,
+        limits: { persistChildSessions: false, maxDepth: 2 },
+        extensionEntrypoint: "/pkg/src/index.ts",
+      }),
+    ).toEqual([
+      "--mode",
+      "json",
+      "-p",
+      "--no-session",
+      "--no-extensions",
+      "--extension",
+      "/pkg/src/index.ts",
+      "--extension",
+      "/ext/a.ts",
+      "--tools",
+      "read,bash,yield",
       "--append-system-prompt",
       "/p",
       "Task: t",

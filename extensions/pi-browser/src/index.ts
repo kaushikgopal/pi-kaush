@@ -9,7 +9,10 @@
  * and /browser-status + /browser-profile commands.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ToolNamespace,
+} from "@earendil-works/pi-coding-agent";
 import { registerCommands } from "./commands.ts";
 import { registerCaptureTools } from "./tools/capture.ts";
 import { registerInteractionTools } from "./tools/interaction.ts";
@@ -17,12 +20,35 @@ import { registerReadTools } from "./tools/read.ts";
 import { registerScriptTool } from "./tools/script.ts";
 import { registerTabTools } from "./tools/tabs.ts";
 
+const BROWSER_NAMESPACE: ToolNamespace = {
+  name: "browser",
+  description:
+    "Drive the user's running browser over CDP via the persistent pi-browser daemon.",
+};
+
+function withCodemodeExposure(pi: ExtensionAPI): ExtensionAPI {
+  const registerTool: ExtensionAPI["registerTool"] = (tool) =>
+    pi.registerTool({
+      ...tool,
+      exposure: tool.exposure ?? "codemode",
+      namespace: tool.namespace ?? BROWSER_NAMESPACE,
+    });
+  return new Proxy(pi, {
+    get(target, prop, receiver) {
+      if (prop === "registerTool") return registerTool;
+      const value: unknown = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 export default function piBrowser(pi: ExtensionAPI) {
-  registerReadTools(pi);
-  registerInteractionTools(pi);
-  registerTabTools(pi);
-  registerCaptureTools(pi);
-  registerScriptTool(pi);
+  const codemodePi = withCodemodeExposure(pi);
+  registerReadTools(codemodePi);
+  registerInteractionTools(codemodePi);
+  registerTabTools(codemodePi);
+  registerCaptureTools(codemodePi);
+  registerScriptTool(codemodePi);
   registerCommands(pi);
 
   // Owned tabs deliberately survive pi sessions: the daemon owns them and

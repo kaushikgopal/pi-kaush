@@ -13,6 +13,8 @@ import { truncateUtf8WithMarker } from "./_text.ts";
 
 export interface ManagedIsolationOptions extends ManagedIsolation {
   readonly noMcp?: boolean;
+  readonly noThemes?: boolean;
+  readonly extensions?: readonly string[];
 }
 
 export interface ManagedLaunchRequest {
@@ -83,6 +85,13 @@ export function prepareManagedLaunch(input: {
       ok: false,
       error:
         "Interactive workers do not support noMcp isolation yet. Use action run for an isolated background child.",
+    };
+  }
+  if (input.request.isolation?.extensions?.length) {
+    return {
+      ok: false,
+      error:
+        "Interactive workers do not support isolation.extensions yet. Use action run for an isolated background child.",
     };
   }
 

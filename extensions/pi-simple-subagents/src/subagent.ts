@@ -119,15 +119,17 @@ function createSubagentParams(
   limits: SubagentLimitsConfig,
 ) {
   const profileNames = Object.keys(profiles.profiles) as [string, ...string[]];
-  const profileDescription = `Execution profile configured in profiles.yaml. ${formatProfileGuidance(profiles)}`;
   const profileSchema = () =>
     Type.Optional(
-      StringEnum(profileNames, { description: profileDescription }),
+      StringEnum(profileNames, {
+        description:
+          "Execution profile from profiles.yaml (see tool description).",
+      }),
     );
-  const modelSchema = (scope: string) =>
+  const modelSchema = () =>
     Type.Optional(
       Type.String({
-        description: `Model pattern for ${scope}; overrides profile and agent configuration`,
+        description: "Exact model override (beats profile and agent).",
       }),
     );
 
@@ -139,31 +141,36 @@ function createSubagentParams(
   const toolsSchema = () =>
     Type.Optional(
       Type.Array(Type.String(), {
-        description: "Override the agent's tool allowlist for this invocation.",
+        description: "Override agent tool allowlist.",
       }),
     );
   const isolationSchema = () =>
     Type.Optional(
       Type.Object({
         noExtensions: Type.Optional(Type.Boolean()),
+        extensions: Type.Optional(
+          Type.Array(Type.String(), {
+            description:
+              "Extra extensions when noExtensions is true (bounded only).",
+          }),
+        ),
         noSkills: Type.Optional(Type.Boolean()),
         noContextFiles: Type.Optional(Type.Boolean()),
         noPromptTemplates: Type.Optional(Type.Boolean()),
+        noThemes: Type.Optional(Type.Boolean()),
         noMcp: Type.Optional(
           Type.Boolean({
-            description: "Disable MCP servers and tools for bounded children.",
+            description: "Disable MCP servers (bounded only).",
           }),
         ),
       }),
     );
   const TaskItem = Type.Object({
     agent: agentSchema(),
-    task: Type.String({ description: "Task to delegate to the agent" }),
+    task: Type.String({ description: "Task to delegate" }),
     profile: profileSchema(),
-    model: modelSchema("this task"),
-    cwd: Type.Optional(
-      Type.String({ description: "Working directory for the agent process" }),
-    ),
+    model: modelSchema(),
+    cwd: Type.Optional(Type.String({ description: "Working directory" })),
     tools: toolsSchema(),
     isolation: isolationSchema(),
   });
@@ -171,13 +178,11 @@ function createSubagentParams(
   const ChainItem = Type.Object({
     agent: agentSchema(),
     task: Type.String({
-      description: "Task with optional {previous} placeholder for prior output",
+      description: "Step task (supports {previous} placeholder)",
     }),
     profile: profileSchema(),
-    model: modelSchema("this step"),
-    cwd: Type.Optional(
-      Type.String({ description: "Working directory for the agent process" }),
-    ),
+    model: modelSchema(),
+    cwd: Type.Optional(Type.String({ description: "Working directory" })),
     tools: toolsSchema(),
     isolation: isolationSchema(),
   });
@@ -237,7 +242,7 @@ function createSubagentParams(
       Type.String({ description: "Task to delegate (for single mode)" }),
     ),
     profile: profileSchema(),
-    model: modelSchema("single mode"),
+    model: modelSchema(),
     context: Type.Optional(
       Type.String({
         description:
@@ -464,15 +469,23 @@ async function runCommand(
     );
   }
   if (currentDelegationDepth() === 0) {
-    const liveWorkers =
+    const busyWorkers =
       resources
         .existingRuntime(sessionId)
         ?.list()
-        .filter((worker) => worker.live) ?? [];
-    if (liveWorkers.length >= limits.maxConcurrency)
+        .filter(
+          (worker) =>
+            worker.live &&
+            worker.holdsSlot !== false &&
+            (worker.holdsSlot === undefined ||
+              worker.childState !== "idle" ||
+              worker.queued > 0 ||
+              worker.activeAssignmentId !== undefined),
+        ) ?? [];
+    if (busyWorkers.length >= limits.maxConcurrency)
       return managedError(
         call,
-        `All ${limits.maxConcurrency} subagent slots are held by interactive workers: ${liveWorkers.map((worker) => worker.handle).join(", ")}. Stop a worker before running bounded work; yielding does not release an interactive worker's slot.`,
+        `All ${limits.maxConcurrency} subagent slots are held by interactive workers: ${busyWorkers.map((worker) => worker.handle).join(", ")}. Stop a worker before running bounded work, or wait for it to finish (idle workers release their slot).`,
       );
   }
 
@@ -811,31 +824,23 @@ function describeTool(
       : limits.maxConcurrency + limits.maxConcurrency ** 2;
   return {
     description: [
-      'Delegate bounded tasks to specialized subagents with isolated context; use agent "bee" (🐝) for general execution.',
-      `Agents select behavior and tools; profiles select compute. They compose independently, and their order in the user's wording does not matter.${compositionExample}`,
+      'Delegate tasks to specialized subagents with isolated context; use "bee" (🐝) for general execution.',
+      `Agents select behavior and tools; profiles select compute; their order in the user's wording does not matter.${compositionExample}`,
       `Available user agents: ${agentGuidance}.`,
-      "The default run action is background and headless. Use interactive for persistent workers; use status, list, send, wait, stop, and resume to control them by handle.",
-      "Interactive mode accepts one agent/task or tasks[] with optional shared context; it does not support chains. Idle interactive workers keep a shared concurrency slot until stopped or suspended.",
-      "Parallel tasks may share one immutable context string that is prepended to every task.",
+      'Default action "run" is background/headless (single, parallel, or chain). Use "interactive" (top-level only; single or tasks[], no chains) for persistent workers controlled via status/list/send/wait/stop/resume. Parallel tasks may share one immutable context string.',
       `Execution profiles: ${profileGuidance}`,
-      `Hard delegation limits: depth ${limits.maxDepth}; ${limits.maxConcurrency} active child processes per Pi session; ${limits.maxChildrenPerCall} children per call; ${maxTreeChildren} maximum active descendants across a fully expanded root tree. Completed children release their concurrency slots.`,
-      `Child execution limits: ${formatDuration(limits.maxRuntimeMs)} total runtime; ${formatDuration(limits.maxInactivityMs)} without output. These limits do not apply to the orchestrator.`,
-      "Full child stdout/stderr transcripts are stored as private JSONL artifacts; session details retain bounded previews and artifact paths.",
-      "Each invocation may choose a profile or an explicit model; an explicit model overrides the profile and agent definition. Interactive worker results report automatically to the parent; wait is optional for collecting a specific assignment. Interrupted tasks are never replayed automatically.",
-      "Successful interactive launch confirmations, worker handles, assignment IDs, and control hints belong in the expanded tool output, not a separate assistant chat acknowledgement. Do not ask the user to wait or poll for automatic results.",
-      "Isolation flags are opt-in; noExtensions still explicitly loads this package's child bridge and yield tool. noMcp is currently available for bounded runs only.",
-      `Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
-      `To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
-      "Agent frontmatter may set confirmProjectAgents; the invocation parameter overrides it.",
+      `Limits: depth ${limits.maxDepth}; ${limits.maxConcurrency} active child processes per Pi session; ${limits.maxChildrenPerCall} children/call (${maxTreeChildren} max descendants). Completed children and idle interactive workers release their concurrency slots until new work arrives.`,
+      `Child limits: ${formatDuration(limits.maxRuntimeMs)} total runtime, ${formatDuration(limits.maxInactivityMs)} without output (these do not apply to the orchestrator). Full transcripts save as private JSONL artifacts; session details retain bounded previews.`,
+      "An explicit model overrides profile and agent config. Interactive results report automatically (wait is optional); interrupted tasks never replay automatically.",
+      "Interactive launch confirmations, handles, assignment IDs, and control hints belong in tool output, not a separate assistant chat acknowledgement; do not ask the user to wait or poll.",
+      "Isolation flags are opt-in (bounded runs default to noThemes/noPromptTemplates); noExtensions still loads this package's child bridge/yield tool (add isolation.extensions for extras on bounded runs). noMcp is bounded-only.",
+      `Default agentScope is "user" (${path.join(getAgentDir(), "agents")}); set "both" or "project" for ${CONFIG_DIR_NAME}/agents. confirmProjectAgents overrides agent frontmatter.`,
     ].join(" "),
     promptGuidelines: [
-      `For subagent, agent and profile are independent: agent selects behavior and tools; profile selects compute. When the user names both in either order, preserve both.${compositionExample}`,
-      `When invoking subagent, select the least expensive profile that safely fits the task: ${profileGuidance}`,
-      `Bounded delegation is capped at depth ${limits.maxDepth}, ${limits.maxConcurrency} active child processes per Pi session, and ${limits.maxChildrenPerCall} children per call. Interactive mode is top-level only and uses the same process gate; idle workers retain slots.`,
-      "Use run (or omit action) for bounded background/headless work. It supports single, parallel, and chain tasks. Use interactive when the user wants a persistent worker with a reusable handle. Herdr or Rex opens the worker in a pane when available.",
-      "After an interactive launch, do not repeat the launch confirmation, worker handle, assignment ID, or control hints in chat. If starting an interactive worker is the only request, finish without a prose acknowledgement; the tool output confirms startup and the result will report automatically. Still report launch errors and answer any other questions in the user's request.",
-      "Use subagent model only for an exact model override; model takes precedence over profile.",
-      "Use top-level context only for constraints shared by every parallel task or interactive worker batch.",
+      `For subagent, agent and profile compose independently. When the user names both in either order, preserve both.${compositionExample}`,
+      "Pick the least expensive execution profile (listed in the tool description) that safely fits the task; reserve model for exact overrides.",
+      "Use run for bounded background work (single, parallel, or chain) and interactive for a persistent reusable worker (opened in a Herdr or Rex pane when available).",
+      "After an interactive launch, do not repeat the confirmation, handle, assignment ID, or control hints; if starting the worker is the only request, finish without a prose acknowledgement. Still report launch errors and answer other questions.",
     ],
   };
 }

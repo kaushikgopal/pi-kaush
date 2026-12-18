@@ -376,7 +376,11 @@ export function buildChildArgs(input: ChildArgsInput): string[] {
   else args.push("--no-session");
   args.push(
     ...buildSubagentIsolationArgs(
-      input.isolation,
+      {
+        noPromptTemplates: true,
+        noThemes: true,
+        ...input.isolation,
+      },
       input.extensionEntrypoint ?? SUBAGENT_EXTENSION_ENTRYPOINT,
     ),
   );
