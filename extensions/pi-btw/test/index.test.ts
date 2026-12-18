@@ -294,26 +294,40 @@ describe("Rex", () => {
     configureRex();
   });
 
-  test("opens a side session when Rex is available", async () => {
-    const calls: Array<{ command: string; args: string[] }> = [];
-    const harness = createHarness(async (command, args) => {
-      calls.push({ command, args });
-      return {
-        code: 0,
-        stdout: JSON.stringify({ block_ids: ["rex-block"] }),
-        stderr: "",
-      };
-    });
+  test.each([undefined, "  "])(
+    "opens a right split without REX_SESSION (%j)",
+    async (session) => {
+      vi.stubEnv("REX_SESSION", session);
+      const calls: Array<{ command: string; args: string[] }> = [];
+      const harness = createHarness(async (command, args) => {
+        calls.push({ command, args });
+        return {
+          code: 0,
+          stdout: JSON.stringify({ block_ids: ["rex-block"] }),
+          stderr: "",
+        };
+      });
 
-    await harness.btw("Investigate the parser");
+      await harness.btw("Investigate the parser");
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.command).toBe(join(rexBinDir!, "rex"));
-    expect(harness.notifications.at(-1)).toEqual({
-      message: "Opened a Rex side session (rex-block) and sent the question.",
-      level: "info",
-    });
-  });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.command).toBe(join(rexBinDir!, "rex"));
+      expect(calls[0]?.args.slice(0, 7)).toEqual([
+        "split",
+        "-s",
+        "parent-block",
+        "-b",
+        "parent-block",
+        "--split=right",
+        "--focus=false",
+      ]);
+      expect(harness.forks).toEqual([]);
+      expect(harness.notifications.at(-1)).toEqual({
+        message: "Opened a Rex side session (rex-block) and sent the question.",
+        level: "info",
+      });
+    },
+  );
 
   test("forwards the current named Intercom scope to Rex", async () => {
     vi.stubEnv("PI_INTERCOM_SCOPE_ID", "review-pool");
@@ -566,12 +580,14 @@ describe("Rex", () => {
   });
 
   test("reports Rex split failures and malformed JSON", async () => {
+    vi.stubEnv("REX_SESSION", undefined);
     const failed = createHarness(async () => ({
       code: 1,
       stdout: "",
       stderr: "Error: session not found",
     }));
     await failed.btw("Side question");
+    expect(failed.forks).toEqual([]);
     expect(failed.notifications.at(-1)).toEqual({
       message: "Failed to open side session: Error: session not found",
       level: "error",

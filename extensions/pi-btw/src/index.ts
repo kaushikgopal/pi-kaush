@@ -147,10 +147,13 @@ function rexExecutable(): string | undefined {
 function rexSession():
   | { bin: string; session: string; block: string }
   | undefined {
-  const session = process.env.REX_SESSION?.trim();
   const block = process.env.REX_BLOCK?.trim();
-  const bin = session && block ? rexExecutable() : undefined;
-  return session && block && bin ? { bin, session, block } : undefined;
+  if (!block) return undefined;
+  const bin = rexExecutable();
+  if (!bin) return undefined;
+  // Newer Rex versions accept the block ID as the session selector.
+  const session = process.env.REX_SESSION?.trim() || block;
+  return { bin, session, block };
 }
 
 function rexForwardEnvironment(): Record<string, string> {

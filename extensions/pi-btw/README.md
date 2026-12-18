@@ -40,7 +40,7 @@ If the parent is already responding, `/btw` snapshots the last completed respons
 
 ### Inside Rex
 
-When Herdr is not active, the extension uses Rex if `REX_SESSION` and `REX_BLOCK` are non-empty and an executable `rex` command is available. It opens an unfocused right-hand block and starts Pi with the question as its initial message.
+When Herdr is not active, `/btw` uses Rex if `REX_BLOCK` is set and the `rex` command is executable. It opens a right-hand split beside the current pane without moving focus. If `REX_SESSION` is missing or blank, Rex locates the session by its block ID.
 
 If the parent is already responding, `/btw` uses the same last-completed-response snapshot as the Herdr path.
 
