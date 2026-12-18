@@ -18,6 +18,7 @@ import type {
   ClassifierModel,
   ClassifierOptions,
   ClassifierQuestion,
+  ImageContent,
   ClassifierResult,
   ProviderHeaders,
   Usage,
@@ -448,21 +449,20 @@ export async function createDecision(
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const response = await fetchImpl(url, {
     method: "POST",
+    redirect: "error",
     headers: mergeHeaders(options.apiKey, options.headers),
     body: JSON.stringify({ model, input: wireInput, questions: wireQuestions }),
     ...(signal ? { signal } : {}),
   });
 
-  const bodyText = await response.text();
   if (!response.ok) {
-    throw new Error(
-      `Gemini Decisions API returned ${response.status}: ${sanitizeErrorText(bodyText || response.statusText, options.apiKey)}`,
-    );
+    // Service errors can echo private input, signed URLs or credentials.
+    throw new Error(`Gemini Decisions API returned HTTP ${response.status}.`);
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bodyText);
+    parsed = await response.json();
   } catch {
     throw new Error("Gemini Decisions API returned non-JSON response.");
   }
@@ -533,14 +533,23 @@ function mapWireAnswer(
 
 export function extractStateInput(
   state: ClassifierContext["state"],
+  images?: readonly ImageContent[],
 ): string | DecisionInputBlock[] {
-  const serialized = JSON.stringify(state);
-  return serialized && serialized.length > 0 ? serialized : "{}";
+  const text = JSON.stringify(state) || "{}";
+  if (!images?.length) return text;
+  return [
+    { type: "text", text },
+    ...images.map(({ data, mimeType }) => ({
+      type: "image" as const,
+      data,
+      mime_type: mimeType,
+    })),
+  ];
 }
 
 export async function classifyWithGeminiDecisions(
   model: ClassifierModel<string>,
-  context: ClassifierContext,
+  context: ClassifierContext & { images?: ImageContent[] },
   options?: ClassifierOptions & { fetch?: typeof globalThis.fetch },
 ): Promise<ClassifierResult> {
   const apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
@@ -553,7 +562,7 @@ export async function classifyWithGeminiDecisions(
     const response = await createDecision(
       {
         model: model.id,
-        input: extractStateInput(context.state),
+        input: extractStateInput(context.state, context.images),
         questions: context.questions,
       },
       {

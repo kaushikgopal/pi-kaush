@@ -19,9 +19,9 @@ Small, composable extensions for the [Pi coding agent](https://pi.dev).
 | [`@pi-kaush/pi-welcome-screen`](./extensions/pi-welcome-screen)           | Show a responsive startup header with Pi's loaded resources.                                             |
 | [`@pi-kaush/pi-content-layout`](./extensions/pi-content-layout)           | Inset the conversation; use a full-width dark editor and a compact submitted-prompt shell.               |
 | [`@pi-kaush/pi-footer-minimal`](./extensions/pi-footer-minimal)           | Show cost/context in an inset footer.                                                                    |
-| [`@pi-kaush/pi-browser`](./extensions/pi-browser)                         | Drive the already-running browser over CDP as native Pi tools. Local only; not on npm.                   |
+| [`@pi-kaush/pi-gemini-decisions`](./extensions/pi-gemini-decisions)       | Classify text and media with Gemini Decisions.                                                           |
 
-Every package is independently versioned and publishable to npm. Runtime source is readable TypeScript, and packages avoid runtime dependencies where practical.
+Packages are independently versioned. Runtime source is readable TypeScript, and packages avoid runtime dependencies where practical.
 
 ### Firefox (prepared for initial publication)
 
@@ -30,6 +30,8 @@ Every package is independently versioned and publishable to npm. Runtime source 
 [`@pi-kaush/firefox-agent-core`](./packages/firefox-agent-core) is the harness-neutral core with no runtime dependencies. CTC alone controls routing; replacement adoption requires human approval. Neither package is available from npm yet. Publish the core before the adapter, which requires core `^0.1.0`. After both initial releases, install the adapter with `pi install npm:@pi-kaush/pi-firefox`; Pi installs its core dependency. See [validation and limits](./.agents/dox/report-firefox-v1-acceptance.md).
 
 ### Retired packages
+
+[`@pi-kaush/pi-browser`](./extensions/pi-browser) is retired. Use OpenCode Browse instead. This local extension was never published to npm.
 
 [`@pi-kaush/pi-openai-text-verbosity`](./extensions/pi-openai-text-verbosity) is retired. Pi 0.84.1 and newer can set OpenAI Responses `text.verbosity` directly through model `samplingParams`.
 
@@ -93,7 +95,7 @@ pi \
   -e ~/path/to/pi-kaush/extensions/pi-tool-call-markers/src/index.ts \
   -e ~/path/to/pi-kaush/extensions/pi-tool-call-markers/src/thinking-block-merger.ts
 pi -e ~/path/to/pi-kaush/extensions/pi-welcome-screen/src/index.ts
-pi -e ~/path/to/pi-kaush/extensions/pi-browser/src/index.ts
+pi -e ~/path/to/pi-kaush/extensions/pi-gemini-decisions/src/index.ts
 ```
 
 Run one command for the extension you want. This loads the live TypeScript source without installing or copying it. It also keeps your normally configured Pi extensions enabled. Use `--no-extensions` before `-e` if you want to test it in isolation.

@@ -1,5 +1,6 @@
 {
   "name": "@pi-kaush/pi-browser",
+  "private": true,
   "version": "0.1.0",
   "description": "Thin Pi-native browser driver: attach to the running Helium/Chrome via CDP and expose native tools.",
   "license": "MIT",

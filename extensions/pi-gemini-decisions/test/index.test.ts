@@ -158,10 +158,11 @@ describe("createDecision", () => {
     expect(result.usage?.output).toBe(0);
   });
 
-  it("redacts the API key on HTTP errors and validates limits", async () => {
-    const fetchMock = vi.fn(async () => {
-      return new Response("Invalid key: secret-xyz-999", { status: 403 });
-    }) as unknown as typeof globalThis.fetch;
+  it("keeps request data out of HTTP errors and validates limits", async () => {
+    const fetchMock: typeof fetch = async () =>
+      new Response("Invalid key: secret-xyz-999; input: hello", {
+        status: 403,
+      });
 
     await expect(
       createDecision(
@@ -171,7 +172,7 @@ describe("createDecision", () => {
         },
         { apiKey: "secret-xyz-999", fetch: fetchMock },
       ),
-    ).rejects.toThrow(/\[REDACTED\]/);
+    ).rejects.toThrow(/^Gemini Decisions API returned HTTP 403\.$/);
 
     await expect(
       createDecision(
@@ -212,6 +213,32 @@ describe("createDecision", () => {
 });
 
 describe("classifyWithGeminiDecisions", () => {
+  it("sends classifier images alongside the serialized state", async () => {
+    const context = {
+      state: { text: "Receipt" },
+      images: [{ type: "image" as const, data: "AQID", mimeType: "image/png" }],
+      questions: {
+        q: {
+          type: "bool" as const,
+          instructions: "Legible?",
+          criteria: { true: "yes", false: "no" },
+        },
+      },
+    };
+    let input: unknown;
+    await classifyWithGeminiDecisions(TEST_MODEL, context, {
+      apiKey: "test",
+      fetch: async (_, init) => {
+        input = JSON.parse(String(init?.body)).input;
+        return Response.json({ answers: { q: { type: "noul", noul: 1 } } });
+      },
+    });
+    expect(input).toEqual([
+      { type: "text", text: '{"text":"Receipt"}' },
+      { type: "image", data: "AQID", mime_type: "image/png" },
+    ]);
+  });
+
   it("preserves full [0, 1] noul bounds and maps choice/score answers", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(

@@ -1,8 +1,9 @@
 # @pi-kaush/pi-browser
 
-Thin Pi-native browser driver. Attaches over CDP (puppeteer-core) to the
-already-running Helium/Chrome — real profile, live logins — and exposes it as
-native Pi tools. No MCP hop, no second browser.
+Deprecated. Use OpenCode Browse instead. This local extension was never published to npm.
+
+The legacy driver attaches to a running Helium or Chrome browser over CDP
+and exposes its tools through Pi’s Codemode.
 
 ## Status
 
