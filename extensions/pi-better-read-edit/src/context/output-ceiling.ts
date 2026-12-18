@@ -17,7 +17,7 @@
  * `tools.bash`) are left alone: the sandbox is where large output is meant to be
  * processed, and it can already receive up to 1 MiB.
  */
-import { createHash } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -190,9 +190,11 @@ export function stderrNote(
 
 async function writeFullOutput(text: string): Promise<string | undefined> {
   try {
-    const digest = createHash("sha1").update(text).digest("hex").slice(0, 16);
-    const path = join(tmpdir(), `pi-ceiling-${digest}.txt`);
-    await writeFile(path, text, "utf8");
+    const path = join(
+      tmpdir(),
+      `pi-ceiling-${randomBytes(16).toString("hex")}.txt`,
+    );
+    await writeFile(path, text, { flag: "wx", mode: 0o600 });
     return path;
   } catch {
     return undefined;

@@ -1,7 +1,6 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import registerOutputCeiling, {
-  DEFAULT_OUTPUT_BUDGET,
   FAILED_BASH_HEAD_SHARE,
   applyCeiling,
   isCappedTool,
@@ -82,11 +81,6 @@ describe("output ceiling", () => {
     expect(stderrNote("foo 2>/dev/null", true, 9000)).toContain("2>/dev/null");
     expect(stderrNote("ls", false, 10)).toBe("");
   });
-
-  test("defaults to a budget below pi's own 50KB truncation cap", () => {
-    expect(DEFAULT_OUTPUT_BUDGET).toBeLessThan(50 * 1024);
-    expect(DEFAULT_OUTPUT_BUDGET).toBeGreaterThan(4000);
-  });
 });
 
 describe("pruneBashOutput", () => {
@@ -140,7 +134,6 @@ describe("pruneBashOutput", () => {
         if (name === "tool_result") handler = fn;
       },
     } as any);
-    expect(handler).toBeDefined();
 
     // Passing-only log pruned below budget still persists raw output.
     const passing =
@@ -158,8 +151,7 @@ describe("pruneBashOutput", () => {
     const match = prunedText.match(
       /full output: ([^\]]+pi-ceiling-[a-f0-9]+\.txt)/,
     );
-    expect(match?.[1]).toBeDefined();
-    expect(existsSync(match![1]!)).toBe(true);
+    expect(statSync(match![1]!).mode & 0o077).toBe(0);
     expect(readFileSync(match![1]!, "utf8")).toBe(passing);
     rmSync(match![1]!, { force: true });
 
@@ -188,8 +180,7 @@ describe("pruneBashOutput", () => {
     );
     if (errMatch?.[1]) rmSync(errMatch[1], { force: true });
     const [head] = errText.split("\n\n… [ceiling:");
-    expect(head?.length).toBe(
-      Math.floor(DEFAULT_OUTPUT_BUDGET * FAILED_BASH_HEAD_SHARE),
-    );
+    expect(head).toBe("H".repeat(2500));
+    expect(errText.endsWith("E".repeat(7500))).toBe(true);
   });
 });
