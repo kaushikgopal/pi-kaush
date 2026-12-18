@@ -38,7 +38,8 @@ export interface CompactionLogData {
     | "tool"
     | "tool-recovered"
     | "text-strict"
-    | "text-recovered";
+    | "text-recovered"
+    | "classifier-score";
   plannerStopReason?: string;
   plannerOutputCharacters?: number;
   plannerOutputLines?: number;

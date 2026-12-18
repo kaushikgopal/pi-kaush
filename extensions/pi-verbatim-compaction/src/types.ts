@@ -34,7 +34,8 @@ export type PlannerParseMode =
   | "tool"
   | "tool-recovered"
   | "text-strict"
-  | "text-recovered";
+  | "text-recovered"
+  | "classifier-score";
 
 export type PlannerFailureCategory =
   | "no-range-records"

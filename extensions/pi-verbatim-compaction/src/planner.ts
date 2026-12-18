@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { runDecisionPlanner } from "./decision-planner.ts";
 import { parsePlannerRanges, recoverPlannerRanges } from "./ranges.ts";
 import { estimateLineTokens } from "./transcript.ts";
 import type {
@@ -86,6 +87,30 @@ export async function runPlanner(
   signal: AbortSignal,
   onResponse?: (usage: Usage) => void,
 ): Promise<PlannerResult> {
+  if (settings.model !== "current") {
+    const separator = settings.model.indexOf("/");
+    if (separator > 0 && separator < settings.model.length - 1) {
+      const provider = settings.model.slice(0, separator);
+      const modelId = settings.model.slice(separator + 1);
+      if (ctx.modelRegistry.find(provider, modelId) === undefined) {
+        const classifier = ctx.modelRegistry.findOfType?.(
+          "classifier",
+          provider,
+          modelId,
+        );
+        if (classifier !== undefined) {
+          return runDecisionPlanner(
+            classifier,
+            input,
+            settings,
+            ctx,
+            signal,
+            onResponse,
+          );
+        }
+      }
+    }
+  }
   const model = resolvePlannerModel(settings.model, ctx);
   const usePlanTool = supportsPlanTool(model);
   const systemPrompt = buildSystemPrompt(usePlanTool);

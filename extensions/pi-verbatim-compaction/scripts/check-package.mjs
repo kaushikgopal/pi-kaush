@@ -16,6 +16,7 @@ const expected = [
   "settings.json",
   "src/chat-log.ts",
   "src/compactor.ts",
+  "src/decision-planner.ts",
   "src/extension.ts",
   "src/planner.ts",
   "src/ranges.ts",

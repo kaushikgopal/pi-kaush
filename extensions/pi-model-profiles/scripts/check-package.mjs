@@ -16,6 +16,7 @@ const expected = [
   "README.md",
   "package.json",
   "src/index.ts",
+  "src/virtual-models.ts",
 ].sort();
 
 if (JSON.stringify(files) !== JSON.stringify(expected)) {

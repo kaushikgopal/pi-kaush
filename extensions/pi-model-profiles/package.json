@@ -5,7 +5,10 @@
   "license": "MIT",
   "author": "Kaushik Gopal",
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./virtual-models": "./src/virtual-models.ts"
+  },
   "types": "./src/index.ts",
   "keywords": [
     "pi-package",
@@ -40,5 +43,22 @@
   "scripts": {
     "package:check": "node ./scripts/check-package.mjs"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "pi": {
+    "extensions": [
+      "./src/virtual-models.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=1.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  }
 }

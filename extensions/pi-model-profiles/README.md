@@ -95,6 +95,19 @@ const { available } = selectProfileCandidates(
 // walk `available` in order; first hit wins
 ```
 
+## Virtual Models (Pi 1.0+)
+
+The package also exports a thin Virtual Models extension entry point
+(`./virtual-models`, registered via `pi.extensions`) that exposes each entry in
+`~/.pi/agent/profiles.yaml` as `profile/<name>` in `/model`, `--model`, scoped
+models, and settings. The core library export (`"."`) remains pure and free of
+Pi runtime imports.
+
+- If `profiles.yaml` is missing, registration skips quietly.
+- The first authenticated, non-virtual candidate is pinned in session-branch
+  router state; `continuation` and `retry` stay on the previous/failed physical
+  model to preserve prompt caches and thinking signatures.
+
 ## Development
 
 ```sh
