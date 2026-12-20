@@ -15,6 +15,7 @@ Restart Pi or run `/reload`.
 Collapsed tool rows use semantic theme colors with no gear, background fill, box padding, or filled blank rows:
 
 ```text
+  ▏⛣ AGENTS.md                        84 lines
   ▏§ writing-prose/SKILL.md           42 lines
   ▏≡ .pi/prompts/review.md            18 lines
   ▏● src/a.ts                         42 lines
@@ -36,9 +37,10 @@ Collapsed tool rows use semantic theme colors with no gear, background fill, box
 
 | Tool call                                           | Glyph |
 | --------------------------------------------------- | ----- |
+| `read` a local `AGENTS.md` or `CLAUDE.md`           | `⛣`   |
 | `read` a local `SKILL.md`                           | `§`   |
-| `read` a registered Pi prompt template              | `≡`   |
 | `read` a file inside a skill directory              | `§`   |
+| `read` a registered Pi prompt template              | `≡`   |
 | `read` any other resource                           | `●`   |
 | `bash`                                              | `$`   |
 | `write`                                             | `+`   |
@@ -49,31 +51,41 @@ Collapsed tool rows use semantic theme colors with no gear, background fill, box
 | `codemode`                                          | `¢`   |
 | Unmapped tools                                      | `*`   |
 
-Pi prompt templates are matched against the templates registered at session start, including files outside the usual prompt directories. Other files inside a skill directory read as `§ <skill> › <path>`; unregistered templates keep the `●` read marker. These markers do not change submitted prompts or slash commands.
+Pi prompt templates are matched against the templates registered at session start, including files outside the usual prompt directories. Other files inside a skill directory read as `§ <skill> › <path>`; URLs, truncated codemode previews, and unregistered templates keep the `●` read marker. These markers do not change submitted prompts or slash commands.
 
 Subagent calls use the `▏` rail without a glyph. Recognized question calls use the submitted-prompt shell instead of a tool-call glyph.
 
 ## Codemode calls
 
 A collapsed codemode row counts the script's calls and lists them by short
-name: a bash call by its program, every other call by its tool. Repeats show
-a count, failed names turn red, and running names turn yellow:
+name: a bash call by its program, a marked read by resource (`⛣ instructions`,
+`§ skill`, `§ skill-ref`, `≡ prompt`), and every other call by its tool.
+Repeats show a count, failed names turn red, and running names turn yellow:
 
 ```text
   ▏¢ 3 calls [pwd, git ×2] · timeout 10s → 0.1s
   ▏¢ 5 calls [read ×3, sleep, git] … 1 running · 2.3s
   ▏¢ 5 calls [read ×3, sleep, git] → 2/5 failed · 4.0s
+  ▏¢ 6 calls [read, ⛣ instructions ×2, § skill, § skill-ref, ≡ prompt] → 0.1s
 ```
 
-A script with one call site shows that call instead: `▏¢ ○ ffgrep "codemode" → 0.1s`.
+A script with one call site shows that call instead:
+
+```text
+  ▏¢ ○ ffgrep "codemode" → 0.1s
+  ▏¢ ⛣ AGENTS.md → 0.1s
+  ▏¢ § a › references/x.md → 0.1s
+  ▏¢ ≡ templates/review.md → 0.1s
+```
+
 Search patterns are quoted, and a failed script ends with its script error.
 Options read as `timeout 10s` and `max 2.5k tokens`.
 
 Click a row to show its call lines, and click again for Pi's full view:
 
 ```text
-  ▏¢ 12 calls [read ×10, git, ffgrep] → 1/12 failed · 0.4s
-  ▏  ● src/index.ts
+  ▏¢ 12 calls [⛣ instructions, read ×9, git, ffgrep] → 1/12 failed · 0.4s
+  ▏  ⛣ AGENTS.md
   ▏  ● src/missing.ts → ✗ ENOENT: no such file or directory
   ▏  … +10 more: read ×8, git, ffgrep
 ```
