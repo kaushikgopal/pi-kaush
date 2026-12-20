@@ -1,6 +1,6 @@
 {
   "name": "@pi-kaush/pi-footer-minimal",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Minimal Pi footer: cost and context on one line, token stats on a toggled second line.",
   "license": "MIT",
   "author": "Kaushik Gopal",
