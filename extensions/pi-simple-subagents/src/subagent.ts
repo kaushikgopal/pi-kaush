@@ -292,6 +292,7 @@ export interface SubagentRegistrationOptions {
 
 /** State shared by every call of one registered tool. */
 interface ToolEnv {
+  readonly events: ExtensionAPI["events"];
   readonly limits: SubagentLimitsConfig;
   readonly resources: SessionResources;
   readonly loadProfiles: () => ModelProfilesConfig;
@@ -521,6 +522,7 @@ async function runCommand(
       limits,
       concurrency: resources.concurrency,
       processes: resources.processes,
+      events: env.events,
       ...(call.signal ? { signal: call.signal } : {}),
     },
     plan,
@@ -959,7 +961,7 @@ export function registerSubagent(
 
   pi.registerTool(
     createSubagentTool(
-      { limits, resources, loadProfiles, notifications },
+      { limits, resources, loadProfiles, notifications, events: pi.events },
       profiles,
     ),
   );

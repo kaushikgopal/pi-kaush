@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Message } from "@earendil-works/pi-ai";
 import {
+  type EventBus,
   getAgentDir,
   withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
@@ -408,6 +409,7 @@ export interface RunContext {
   readonly limits: SubagentLimitsConfig;
   readonly concurrency: SessionConcurrencyGate;
   readonly processes: SubagentProcessRegistry;
+  readonly events?: Pick<EventBus, "emit">;
   readonly signal?: AbortSignal;
 }
 
@@ -545,6 +547,18 @@ function streamChild(
       stdio: ["ignore", "pipe", "pipe"],
     });
     const activeProcess = ctx.processes.register(proc, isolatedProcessGroup);
+    // Only publish live children, never queued work, prompts or streamed output.
+    const { events } = ctx;
+    if (events && proc.pid !== undefined) {
+      const id = `subagent:${proc.pid}`;
+      const label = [result.agent, result.profile, `#${proc.pid}`]
+        .filter(Boolean)
+        .join(" · ");
+      events.emit("activity:update", { id, label });
+      void activeProcess.done.then(() =>
+        events.emit("activity:update", { id, done: true }),
+      );
+    }
     let buffer = "";
     let settled = false;
     let abortListener: (() => void) | undefined;

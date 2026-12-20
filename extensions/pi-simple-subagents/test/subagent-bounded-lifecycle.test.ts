@@ -133,6 +133,61 @@ afterEach(() => {
 });
 
 describe("bounded process admission", () => {
+  test("reports parallel children independently until each exits, including failures", async () => {
+    const { context } = makeRunContext(randomUUID());
+    const emit = vi.fn();
+    const children: EventEmitter[] = [];
+    mocks.spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: 101 + children.length,
+      });
+      children.push(child);
+      return child;
+    });
+    const run = runBoundedPlan(
+      {
+        ...context,
+        events: { emit },
+        concurrency: new SessionConcurrencyGate(2),
+        limits: { ...context.limits, maxConcurrency: 2 },
+      },
+      {
+        kind: "parallel",
+        items: [
+          { agent: "bee", task: "private first prompt" },
+          { agent: "bee", task: "private second prompt" },
+        ],
+      },
+    );
+    await vi.waitFor(() => expect(children).toHaveLength(2));
+    expect(emit.mock.calls).toEqual([
+      ["activity:update", { id: "subagent:101", label: "bee · #101" }],
+      ["activity:update", { id: "subagent:102", label: "bee · #102" }],
+    ]);
+    for (const [index, code] of [
+      [1, 1],
+      [0, 0],
+    ] as const) {
+      children[index]?.emit("exit", code, null);
+      children[index]?.emit("close", code, null);
+      await Promise.resolve();
+      expect(emit).toHaveBeenLastCalledWith("activity:update", {
+        id: `subagent:${101 + index}`,
+        done: true,
+      });
+    }
+    const outcome = await run;
+    expect(emit).toHaveBeenCalledTimes(4);
+    if (outcome.kind !== "completed") throw new Error(outcome.message);
+    for (const result of outcome.results)
+      if (result.transcriptPath)
+        rmSync(dirname(result.transcriptPath), {
+          recursive: true,
+          force: true,
+        });
+  });
   test("does not spawn after shutdown while it writes the prompt", async () => {
     let enterPromptWrite!: () => void;
     let releasePromptWrite!: () => void;
