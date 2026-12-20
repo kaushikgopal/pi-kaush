@@ -904,16 +904,18 @@ function codemodeOptionsLabel(row: ToolExecutionRow): string | undefined {
   return sanitizeInline(formatOptions(parsed)) || undefined;
 }
 
-// How many call lines the lines view reserves. The script text fixes it
-// before any call runs, so the block never changes height.
+// How many call lines the lines view reserves. While running, the script
+// text fixes it so the block never changes height; once settled, runtime
+// calls count too so a loop over one call site still gets its lines view.
 function codemodeCallLineCount(row: ToolExecutionRow): number {
-  return Math.min(
-    CODEMODE_MAX_CALL_LINES,
-    callSites(codemodeScript(row)).length,
-  );
+  const sites = callSites(codemodeScript(row)).length;
+  const count = isPendingRow(row)
+    ? sites
+    : Math.max(sites, nestedCalls(row.result?.details).length);
+  return Math.min(CODEMODE_MAX_CALL_LINES, count);
 }
 
-// A script with at most one call site draws one line in every view.
+// A row with at most one call line draws one line in every view.
 function codemodeHasLinesView(row: ToolExecutionRow): boolean {
   return row.toolName === "codemode" && codemodeCallLineCount(row) >= 2;
 }

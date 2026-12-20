@@ -1326,6 +1326,74 @@ describe("tool-call-markers with Pi's real renderer", () => {
     expect(plain()).toEqual(["  ▏¢ 2 calls [pwd, ls] → done"]);
   });
 
+  test("clicking a settled single-call-site loop steps one line, lines view, full view", () => {
+    const definition = {
+      name: "codemode",
+      label: "codemode",
+      description: "test codemode renderer",
+      parameters: { type: "object", properties: {} },
+      execute() {
+        throw new Error("not executed");
+      },
+      renderCall() {
+        return new Text("codemode FULL SCRIPT", 0, 0);
+      },
+      renderResult() {
+        return new Text("FULL RESULT", 0, 0);
+      },
+    };
+    const row = new ToolExecutionComponent(
+      "codemode",
+      "codemode-loop-cycle",
+      { code: "for (const path of paths) await tools.read({ path });" },
+      {},
+      definition as never,
+      { requestRender() {} } as never,
+      process.cwd(),
+    );
+    row.updateResult({
+      isError: false,
+      content: [{ type: "text", text: "output" }],
+      details: {
+        calls: [
+          { name: "read", args: '{"path":"AGENTS.md"}', status: "ok" },
+          {
+            name: "read",
+            args: '{"path":"skills/writing-prose/SKILL.md"}',
+            status: "ok",
+          },
+          {
+            name: "read",
+            args: '{"path":"skills/writing-notes/SKILL.md"}',
+            status: "ok",
+          },
+        ],
+      },
+    });
+    const chat = new Container();
+    chat.addChild(row);
+    const plain = () =>
+      chat
+        .render(80)
+        .map((line) => line.replace(ANSI_RE, "").trimEnd())
+        .filter(Boolean);
+
+    expect(plain()).toEqual([
+      "  ▏¢ 3 calls [⛣ instructions, § skill ×2] → done",
+    ]);
+    clickAt(chat, 1, 5, 80);
+    expect(plain()).toEqual([
+      "  ▏¢ 3 calls [⛣ instructions, § skill ×2] → done",
+      "  ▏  ⛣ AGENTS.md",
+      "  ▏  § skills/writing-prose/SKILL.md",
+      "  ▏  § skills/writing-notes/SKILL.md",
+    ]);
+    expect(isExpanded(row)).toBe(false);
+    clickAt(chat, 2, 5, 80);
+    expect(isExpanded(row)).toBe(true);
+    expect(plain().join("\n")).toContain("FULL RESULT");
+  });
+
   test("publishes a click layout Pi 1.10 routes to the clicked grouped row", () => {
     const chat = new Container();
     const rows = ["npm test", "npm run lint", "npm run build"].map((label) => {

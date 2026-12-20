@@ -646,6 +646,36 @@ describe("tool-call-markers grouping", () => {
       expect(renderPlain(chat)).toBe('  ▏¢ ○ ffgrep "codemode" → done');
     });
 
+    test("single-call-site loops expand once settled, keep one line while running", () => {
+      reinstallWithCodemodeView("lines");
+      const code = "for (const path of paths) await tools.read({ path });";
+      const calls = [
+        { name: "read", args: '{"path":"AGENTS.md"}', status: "ok" },
+        {
+          name: "read",
+          args: '{"path":"skills/writing-prose/SKILL.md"}',
+          status: "ok",
+        },
+        {
+          name: "read",
+          args: '{"path":"skills/writing-notes/SKILL.md"}',
+          status: "ok",
+        },
+      ];
+      const running = new MockContainer();
+      running.addChild(codemodeRow(code, calls.slice(0, 2), { partial: true }));
+      expect(renderPlain(running).split("\n")).toHaveLength(1);
+
+      const settled = new MockContainer();
+      settled.addChild(codemodeRow(code, calls));
+      expect(renderPlain(settled).split("\n")).toEqual([
+        "  ▏¢ 3 calls [⛣ instructions, § skill ×2] → done",
+        "  ▏  ⛣ AGENTS.md",
+        "  ▏  § skills/writing-prose/SKILL.md",
+        "  ▏  § skills/writing-notes/SKILL.md",
+      ]);
+    });
+
     test("scripts without tool calls keep the one-line row", () => {
       reinstallWithCodemodeView("lines");
       const chat = new MockContainer();
