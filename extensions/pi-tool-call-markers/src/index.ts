@@ -950,8 +950,9 @@ function codemodeCallText(
   theme: ThemeLike,
   withError: boolean,
 ): string {
-  const { glyph, named } = codemodeCallGlyph(call.name);
-  const target = sanitizeInline(call.target).trim();
+  const { glyph: defaultGlyph, named } = codemodeCallGlyph(call.name);
+  const glyph = call.marker?.glyph ?? defaultGlyph;
+  const target = sanitizeInline(call.marker?.label ?? call.target).trim();
   const shown = target && SEARCH_TOOLS.has(call.name) ? `"${target}"` : target;
   const body = [named ? sanitizeInline(call.name) : "", shown]
     .filter(Boolean)
@@ -1094,7 +1095,11 @@ function codemodeRowLines(
   state: PresentationPatchState,
 ): string[] | undefined {
   if (row.toolName !== "codemode") return undefined;
-  const calls = nestedCalls(row.result?.details);
+  const calls = nestedCalls(row.result?.details).map((call) => {
+    if (call.name !== "read") return call;
+    const marker = readMarker(call.target, state);
+    return marker ? { ...call, marker } : call;
+  });
   const sites = callSites(codemodeScript(row));
   if (sites.length === 0 && calls.length === 0) return undefined;
 
@@ -1174,17 +1179,21 @@ function resourcePath(path: string, cwd: string): string {
   );
 }
 
-function readGlyph(
-  row: ToolExecutionRow,
+function readMarker(
+  path: unknown,
   state: PresentationPatchState,
-): string {
-  const path = isRecord(row.args) ? row.args.path : undefined;
-  if (typeof path !== "string") return "●";
+): NestedCall["marker"] {
+  if (typeof path !== "string" || !path || path.endsWith("…")) return;
   const localPath = path.startsWith("@") ? path.slice(1) : path;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(localPath)) return "●";
-  if (/(?:^|[/\\])SKILL\.md$/.test(localPath) || skillFileLabel(localPath))
-    return "§";
-  return state.promptPaths.has(resourcePath(path, state.cwd)) ? "≡" : "●";
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(localPath)) return;
+  if (/(?:^|[/\\])(?:AGENTS|CLAUDE)\.md$/.test(localPath))
+    return { glyph: "⛣", group: "instructions" };
+  if (/(?:^|[/\\])SKILL\.md$/.test(localPath))
+    return { glyph: "§", group: "skill" };
+  const label = skillFileLabel(localPath);
+  if (label) return { glyph: "§", group: "skill-ref", label };
+  if (state.promptPaths.has(resourcePath(path, state.cwd)))
+    return { glyph: "≡", group: "prompt" };
 }
 
 // The collapsed-row seam lives here and nowhere else: which anchor a row
@@ -1198,12 +1207,16 @@ function collapsedSeam(
 ): { anchor: string; content: string } {
   const isBash = row.toolName === "bash";
   const isSubagent = row.toolName === "subagent";
+  const marker =
+    row.toolName === "read" && isRecord(row.args)
+      ? readMarker(row.args.path, state)
+      : undefined;
   const glyph = isSubagent
     ? undefined
     : isBash
       ? "$"
       : row.toolName === "read"
-        ? readGlyph(row, state)
+        ? (marker?.glyph ?? "●")
         : (TOOL_CALL_GLYPHS.get(row.toolName ?? "") ?? "*");
   const anchor = collapsedAnchor(theme, color, glyph);
   const budget = Math.max(1, width - visibleWidth(anchor));
@@ -1214,7 +1227,7 @@ function collapsedSeam(
   // Codemode rows that name no tools show their options, or fall through
   // to the ordinary summary paths. Search, write, edit, and skill-file rows build
   // their labels from the call's arguments.
-  const argsLabel = argsCallLabel(row);
+  const argsLabel = marker?.label ?? argsCallLabel(row);
   const source =
     codemodeCallLabel(row) ??
     argsLabel ??
@@ -1238,7 +1251,7 @@ function collapsedSeam(
 
 // `ffgrep "needle"` for searches, matching codemode call lines; the path
 // alone for writes, whose content preview says nothing a line count does
-// not; and `writing-code › references/x.md` for files inside a skill.
+// not.
 function argsCallLabel(row: ToolExecutionRow): string | undefined {
   if (!isRecord(row.args)) return undefined;
   const { pattern, path } = row.args;
@@ -1260,7 +1273,6 @@ function argsCallLabel(row: ToolExecutionRow): string | undefined {
     );
     if (paths.length) return paths.join(", ");
   }
-  if (name === "read" && typeof path === "string") return skillFileLabel(path);
   return undefined;
 }
 

@@ -229,7 +229,9 @@ function succeeded(
 function install(): void {
   toolCallMarkers({
     registerCommand() {},
-    getCommands: () => [],
+    getCommands: () => [
+      { source: "prompt", sourceInfo: { path: "templates/review.md" } },
+    ],
     on(event: string, handler: (event: unknown, ctx: unknown) => void) {
       if (event === "session_start") sessionHandlers.push(handler);
       if (event === "session_shutdown")
@@ -367,6 +369,35 @@ describe("tool-call-markers grouping", () => {
     );
   });
 
+  test("groups repeated reads by resource even with one codemode call site", () => {
+    const chat = new MockContainer();
+    const paths = [
+      "README.md",
+      "AGENTS.md",
+      "src/CLAUDE.md",
+      "skills/a/SKILL.md",
+      "skills/a/references/style.md",
+      "templates/review.md",
+    ];
+    chat.addChild(
+      codemodeRow(
+        "paths.map(path => tools.read({path}))",
+        paths.map((path) => ({ name: "read", args: JSON.stringify({ path }) })),
+      ),
+    );
+    expect(renderPlain(chat)).toBe(
+      "  ▏¢ 6 calls [read, ⛣ instructions ×2, § skill, § skill-ref, ≡ prompt] → done",
+    );
+  });
+
+  test("marks standalone instructions", () => {
+    const chat = new MockContainer();
+    const row = succeeded("read", "AGENTS.md");
+    row.args = { path: "AGENTS.md" };
+    chat.addChild(row);
+    expect(renderPlain(chat)).toContain("▏⛣ AGENTS.md");
+  });
+
   test("codemode headers report running calls and failures", () => {
     const chat = new MockContainer();
     chat.addChild(
@@ -441,6 +472,15 @@ describe("tool-call-markers grouping", () => {
     ["bash", "not JSON", "$"],
     ["bash", '{"command":42}', "$"],
     ["read", '{"path":"src/a.ts"}', "● src/a.ts"],
+    ["read", '{"path":"AGENTS.md"}', "⛣ AGENTS.md"],
+    [
+      "read",
+      '{"path":"https://example.com/CLAUDE.md"}',
+      "● https://example.com/CLAUDE.md",
+    ],
+    ["read", '{"path":"a/SKILL.md"}', "§ a/SKILL.md"],
+    ["read", '{"path":"skills/a/references/x.md"}', "§ a › references/x.md"],
+    ["read", '{"path":"templates/review.md"}', "≡ templates/review.md"],
     ["ffgrep", '{"pattern":"codemode","path":"src/"}', '○ ffgrep "codemode"'],
     ["fffind", '{"pattern":"cfg"}', '○ fffind "cfg"'],
     ["web_search", '{"query":"pi codemode"}', "↗ web_search pi codemode"],

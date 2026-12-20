@@ -10,6 +10,11 @@ export type NestedCallStatus = "running" | "ok" | "error" | "cancelled";
 
 export type NestedCall = {
   readonly name: string;
+  readonly marker?: {
+    readonly glyph: string;
+    readonly group: string;
+    readonly label?: string;
+  };
   // The argument that identifies the call: a path, pattern, command, query,
   // or URL. Empty when the preview has none.
   readonly target: string;
@@ -128,9 +133,9 @@ export function nestedCalls(details: unknown): NestedCall[] {
   return result;
 }
 
-// A bash call goes by its program (`git`, `pwd`); every other call by its
-// tool name.
+// Group marked reads by resource and shell calls by program.
 export function shortName(call: NestedCall): string {
+  if (call.marker) return `${call.marker.glyph} ${call.marker.group}`;
   if (call.name !== "bash") return call.name;
   const program = call.target.trim().split(/\s+/)[0];
   return program ? program.replace(/…$/, "") || "bash" : "bash";
