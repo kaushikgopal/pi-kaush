@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   publish:
-    if: startsWith(github.event.release.tag_name, 'firefox-agent-core-v') || startsWith(github.event.release.tag_name, 'pi-firefox-v') || startsWith(github.event.release.tag_name, 'pi-agent-mode-v') || startsWith(github.event.release.tag_name, 'pi-better-read-edit-v') || startsWith(github.event.release.tag_name, 'pi-btw-v') || startsWith(github.event.release.tag_name, 'pi-content-layout-v') || startsWith(github.event.release.tag_name, 'pi-double-paste-v') || startsWith(github.event.release.tag_name, 'pi-footer-minimal-v') || startsWith(github.event.release.tag_name, 'pi-gemini-decisions-v') || startsWith(github.event.release.tag_name, 'pi-inline-identifier-v') || startsWith(github.event.release.tag_name, 'pi-inline-skill-identifier-v') || startsWith(github.event.release.tag_name, 'pi-intercom-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-reload-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-response-style-v') || startsWith(github.event.release.tag_name, 'pi-simple-subagents-v') || startsWith(github.event.release.tag_name, 'pi-tool-call-markers-v') || startsWith(github.event.release.tag_name, 'pi-verbatim-compaction-v') || startsWith(github.event.release.tag_name, 'pi-model-profiles-v') || startsWith(github.event.release.tag_name, 'pi-welcome-screen-v') || startsWith(github.event.release.tag_name, 'pi-working-indicator-v') || startsWith(github.event.release.tag_name, 'pi-inline-agent-identifier-v')
+    if: startsWith(github.event.release.tag_name, 'pi-activity-v') || startsWith(github.event.release.tag_name, 'firefox-agent-core-v') || startsWith(github.event.release.tag_name, 'pi-firefox-v') || startsWith(github.event.release.tag_name, 'pi-agent-mode-v') || startsWith(github.event.release.tag_name, 'pi-better-read-edit-v') || startsWith(github.event.release.tag_name, 'pi-btw-v') || startsWith(github.event.release.tag_name, 'pi-content-layout-v') || startsWith(github.event.release.tag_name, 'pi-double-paste-v') || startsWith(github.event.release.tag_name, 'pi-footer-minimal-v') || startsWith(github.event.release.tag_name, 'pi-gemini-decisions-v') || startsWith(github.event.release.tag_name, 'pi-inline-identifier-v') || startsWith(github.event.release.tag_name, 'pi-inline-skill-identifier-v') || startsWith(github.event.release.tag_name, 'pi-intercom-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-reload-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-response-style-v') || startsWith(github.event.release.tag_name, 'pi-simple-subagents-v') || startsWith(github.event.release.tag_name, 'pi-tool-call-markers-v') || startsWith(github.event.release.tag_name, 'pi-verbatim-compaction-v') || startsWith(github.event.release.tag_name, 'pi-model-profiles-v') || startsWith(github.event.release.tag_name, 'pi-welcome-screen-v') || startsWith(github.event.release.tag_name, 'pi-working-indicator-v') || startsWith(github.event.release.tag_name, 'pi-inline-agent-identifier-v')
     runs-on: ubuntu-latest
     environment: npm
     steps:
@@ -40,6 +40,11 @@ jobs:
               workspace="@pi-kaush/pi-firefox"
               directory="extensions/pi-firefox"
               prefix="pi-firefox-v"
+              ;;
+            pi-activity-v*)
+              workspace="@pi-kaush/pi-activity"
+              directory="extensions/pi-activity"
+              prefix="pi-activity-v"
               ;;
             pi-agent-mode-v*)
               workspace="@pi-kaush/pi-agent-mode"
