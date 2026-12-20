@@ -6,7 +6,11 @@ import type {
   Theme,
   ThemeColor,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+  truncateToWidth,
+  visibleWidth,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const stripAnsi = (text: string) =>
@@ -58,6 +62,7 @@ function padFooterLine(line: string, width: number): string {
 export const BELOW_FOOTER_PREFIX = "below-footer:";
 /** Shown before the model on the main line; dropped first when space is tight. */
 const ACTIVE_AGENT_STATUS = "active-agent";
+const PRIORITY_STATUS_PREFIX = "priority:";
 
 function belowFooterStatusRows(
   statuses: ReadonlyMap<string, string>,
@@ -186,6 +191,7 @@ interface FooterModel {
   /** Present only when more than one provider is available. */
   readonly provider: string | undefined;
   readonly activeAgent: string | undefined;
+  readonly priorityStatuses: readonly (readonly [key: string, text: string])[];
   /** Remaining statuses for the stats line, sorted by key. */
   readonly statuses: readonly (readonly [key: string, text: string])[];
   readonly belowFooterRows: readonly string[];
@@ -223,10 +229,15 @@ function collectFooterData(
         ? model.provider
         : undefined,
     activeAgent: statuses.get(ACTIVE_AGENT_STATUS) || undefined,
+    priorityStatuses: Array.from(statuses.entries())
+      .filter(([key]) => key.startsWith(PRIORITY_STATUS_PREFIX))
+      .sort(([a], [b]) => a.localeCompare(b)),
     statuses: Array.from(statuses.entries())
       .filter(
         ([key]) =>
-          key !== ACTIVE_AGENT_STATUS && !key.startsWith(BELOW_FOOTER_PREFIX),
+          key !== ACTIVE_AGENT_STATUS &&
+          !key.startsWith(BELOW_FOOTER_PREFIX) &&
+          !key.startsWith(PRIORITY_STATUS_PREFIX),
       )
       .sort(([a], [b]) => a.localeCompare(b)),
     belowFooterRows: belowFooterStatusRows(statuses),
@@ -267,7 +278,10 @@ function layoutMainLine(
   model: FooterModel,
   contentWidth: number,
   theme: Theme,
-): string {
+): {
+  line: string;
+  spans: Array<{ key: string; text: string; start: number; end: number }>;
+} {
   const { percent, window } = model.context;
   const percentLabel =
     percent !== undefined
@@ -307,7 +321,18 @@ function layoutMainLine(
   const agentPrefix = model.activeAgent
     ? `${model.activeAgent}${theme.fg("dim", " • ")}`
     : "";
-  const rightLean = `${agentPrefix}${rightCore}`;
+  const priority = [];
+  let priorityPrefix = "";
+  let remaining = contentWidth - visibleWidth(rightCore);
+  for (const [key, text] of model.priorityStatuses) {
+    const label = sanitize(text);
+    const width = visibleWidth(label);
+    if (!width || width + 3 > remaining) continue;
+    priority.push({ key, text, width });
+    priorityPrefix += label + theme.fg("dim", " • ");
+    remaining -= width + 3;
+  }
+  const rightLean = `${priorityPrefix}${agentPrefix}${rightCore}`;
 
   const fits = (l: string, r: string) =>
     visibleWidth(l) + 2 + visibleWidth(r) <= contentWidth;
@@ -316,28 +341,39 @@ function layoutMainLine(
   if (!fits(usedLeft, usedRight)) usedLeft = leftFlat;
   if (!fits(usedLeft, usedRight)) usedLeft = leftFlatNoCost;
   // Active-agent status is optional; the model is not.
-  if (!fits(usedLeft, usedRight)) usedRight = rightCore;
+  if (!fits(usedLeft, usedRight)) usedRight = priorityPrefix + rightCore;
 
   const leftWidth = visibleWidth(usedLeft);
   const rightWidth = visibleWidth(usedRight);
-  if (leftWidth + 2 + rightWidth <= contentWidth)
-    return (
+  let line: string;
+  if (leftWidth + 2 + rightWidth <= contentWidth) {
+    line =
       usedLeft +
       theme.fg("dim", " ".repeat(contentWidth - leftWidth - rightWidth)) +
-      usedRight
-    );
-  const availableForLeft = contentWidth - rightWidth - 2;
-  if (availableForLeft <= 0)
-    return truncateToWidth(usedRight, contentWidth, "");
-  const truncatedLeft = truncateToWidth(
-    usedLeft,
-    availableForLeft,
-    theme.fg("dim", "..."),
-  );
-  const padding = " ".repeat(
-    Math.max(0, contentWidth - visibleWidth(truncatedLeft) - rightWidth),
-  );
-  return truncatedLeft + theme.fg("dim", padding) + usedRight;
+      usedRight;
+  } else {
+    const availableForLeft = contentWidth - rightWidth - 2;
+    if (availableForLeft <= 0) {
+      line = truncateToWidth(usedRight, contentWidth, "");
+    } else {
+      const truncatedLeft = truncateToWidth(
+        usedLeft,
+        availableForLeft,
+        theme.fg("dim", "..."),
+      );
+      const padding = " ".repeat(
+        Math.max(0, contentWidth - visibleWidth(truncatedLeft) - rightWidth),
+      );
+      line = truncatedLeft + theme.fg("dim", padding) + usedRight;
+    }
+  }
+  let position = Math.max(0, visibleWidth(line) - rightWidth);
+  const spans = priority.map(({ key, text, width }) => {
+    const start = position;
+    position += width + 3; // Include the separator " • ".
+    return { key, text, start, end: start + width };
+  });
+  return { line, spans };
 }
 
 /** Optional stats line: token stats • provider • other statuses. */
@@ -366,13 +402,21 @@ function layoutFooter(
   model: FooterModel,
   width: number,
   theme: Theme,
-): string[] {
+): {
+  lines: string[];
+  spans: Array<{ key: string; text: string; start: number; end: number }>;
+} {
   // Below the inset threshold the decoration drops entirely, so the content
   // budget is the full width, matching padFooterLine.
   const contentWidth = width > EDGE_PAD * 2 ? width - EDGE_PAD * 2 : width;
-  const lines = [
-    padFooterLine(layoutMainLine(model, contentWidth, theme), width),
-  ];
+  const main = layoutMainLine(model, contentWidth, theme);
+  const inset = width > EDGE_PAD * 2 ? EDGE_PAD : 0;
+  const spans = main.spans.map((span) => ({
+    ...span,
+    start: span.start + inset,
+    end: span.end + inset,
+  }));
+  const lines = [padFooterLine(main.line, width)];
   if (model.stats === "shown") {
     const statsLine = layoutStatsLine(model, theme);
     if (statsLine)
@@ -389,7 +433,7 @@ function layoutFooter(
       padFooterLine(theme.style(clipped, { fg: "dim", dim: true }), width),
     );
   }
-  return lines;
+  return { lines, spans };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -427,13 +471,37 @@ export default function (pi: ExtensionAPI) {
       requestFooterRender = rerender;
       const unsubBranch = footerData.onBranchChange(rerender);
       const usage = createUsageCounter();
+      let spans: ReturnType<typeof layoutFooter>["spans"] = [];
+      let renderedWidth: number | undefined;
 
       return {
         dispose() {
+          spans = [];
           unsubBranch();
           if (requestFooterRender === rerender) requestFooterRender = undefined;
         },
-        invalidate() {},
+        invalidate() {
+          spans = [];
+        },
+        handleMouse(event: TuiMouseEvent) {
+          if (
+            event.type !== "click" ||
+            event.button !== "left" ||
+            event.y !== 0 ||
+            event.width !== renderedWidth
+          )
+            return;
+          const span = spans.find(
+            ({ start, end }) => event.x >= start && event.x < end,
+          );
+          if (
+            !span ||
+            footerData.getExtensionStatuses().get(span.key) !== span.text
+          )
+            return;
+          pi.events.emit("status:activate", { key: span.key });
+          return { handled: true };
+        },
         render(width: number): string[] {
           const model = collectFooterData(ctx, footerData, {
             home: process.env.HOME || process.env.USERPROFILE,
@@ -441,7 +509,10 @@ export default function (pi: ExtensionAPI) {
             stats,
             usage,
           });
-          return layoutFooter(model, width, theme);
+          const layout = layoutFooter(model, width, theme);
+          spans = layout.spans;
+          renderedWidth = width;
+          return layout.lines;
         },
       };
     });

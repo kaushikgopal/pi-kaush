@@ -1,4 +1,4 @@
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { describe, expect, test } from "vitest";
 import registerFooter, { BELOW_FOOTER_PREFIX } from "../src/index.ts";
 
@@ -6,6 +6,7 @@ type Footer = {
   render(width: number): string[];
   dispose(): void;
   invalidate(): void;
+  handleMouse(event: TuiMouseEvent): { handled?: boolean } | undefined;
 };
 
 type Handler = (event: unknown, context: Record<string, any>) => void;
@@ -68,6 +69,7 @@ function createHarness(options: HarnessOptions = {}) {
   const commands = new Map<string, (args: string, ctx: unknown) => unknown>();
   const workingVisibility: boolean[] = [];
   const notifications: Array<{ message: string; level: string }> = [];
+  const events: Array<{ name: string; data: unknown }> = [];
   let footerFactory:
     | ((tui: any, theme: any, footerData: any) => Footer)
     | undefined;
@@ -84,6 +86,9 @@ function createHarness(options: HarnessOptions = {}) {
       handlers.set(event, handler);
     },
     getThinkingLevel: () => options.thinkingLevel ?? "off",
+    events: {
+      emit: (name: string, data: unknown) => events.push({ name, data }),
+    },
   } as never);
 
   const context = {
@@ -126,6 +131,7 @@ function createHarness(options: HarnessOptions = {}) {
     commands,
     fire,
     notifications,
+    events,
     workingVisibility,
     get renderRequests() {
       return renderRequests;
@@ -384,6 +390,99 @@ describe("below-footer status rows", () => {
     expect(footer.render(80)).toHaveLength(2);
     statuses.clear();
     expect(footer.render(80)).toHaveLength(1);
+  });
+});
+
+describe("priority statuses", () => {
+  test("promotes sorted statuses ahead of the agent, independently of stats", () => {
+    const statuses = new Map([
+      ["priority:z", "zulu"],
+      ["active-agent", "agent"],
+      ["priority:a", "\x1b[31m表 2\x1b[0m"],
+      ["other", "ordinary"],
+    ]);
+    const harness = createHarness({ statuses });
+    const footer = harness.start();
+    expect(plain(mainLine(footer, 120))).toContain(
+      "表 2 • zulu • agent • model",
+    );
+    harness.commands.get("footer-more-stats")?.("on", harness.context);
+    const lines = footer.render(120);
+    expect(lines[1]).toContain("ordinary");
+    expect(lines[1]).not.toContain("zulu");
+    expect(lines[1]).not.toContain("表 2");
+    statuses.clear();
+    expect(plain(mainLine(footer, 120))).not.toContain("zulu");
+  });
+
+  test("keeps priority visible on narrow layouts and fits ANSI and wide text", () => {
+    const footer = createHarness({
+      statuses: new Map([
+        ["priority:a", "\x1b[31m表 2\x1b[0m"],
+        ["active-agent", "agent"],
+      ]),
+    }).start();
+    expect(plain(mainLine(footer, 20))).toContain("表 2");
+    expect(plain(mainLine(footer, 20))).not.toContain("agent");
+    for (let width = 1; width <= 100; width++) {
+      for (const line of footer.render(width))
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  test("skips oversized statuses without hiding the model or smaller statuses", () => {
+    const footer = createHarness({
+      statuses: new Map([
+        ["priority:a", "long".repeat(30)],
+        ["priority:b", "● 2"],
+      ]),
+    }).start();
+    expect(plain(mainLine(footer, 20))).toContain("● 2 • model");
+    expect(plain(mainLine(footer, 10))).toContain("model");
+  });
+
+  test("activates only visible priority cells on a primary click", () => {
+    const statuses = new Map([
+      ["priority:a", "\x1b[31m表 2\x1b[0m"],
+      ["priority:b", "next"],
+      ["other", "ordinary"],
+    ]);
+    const harness = createHarness({ statuses });
+    const footer = harness.start();
+    const line = plain(mainLine(footer, 100));
+    const x = visibleWidth(line.slice(0, line.indexOf("表")));
+    const click = (overrides: Partial<TuiMouseEvent> = {}) =>
+      footer.handleMouse({
+        type: "click",
+        button: "left",
+        x,
+        y: 0,
+        screenX: x,
+        screenY: 0,
+        width: 100,
+        height: 1,
+        shift: false,
+        alt: false,
+        ctrl: false,
+        ...overrides,
+      });
+    expect(click()).toEqual({ handled: true });
+    expect(click({ x: x + 1 })).toEqual({ handled: true });
+    expect(click({ x: x + 7 })).toEqual({ handled: true });
+    expect(click({ x: x + 4 })).toBeUndefined();
+    expect(click({ width: 80 })).toBeUndefined();
+    expect(click({ y: 1 })).toBeUndefined();
+    expect(click({ type: "press" })).toBeUndefined();
+    expect(click({ button: "right" })).toBeUndefined();
+    expect(harness.events).toEqual([
+      { name: "status:activate", data: { key: "priority:a" } },
+      { name: "status:activate", data: { key: "priority:a" } },
+      { name: "status:activate", data: { key: "priority:b" } },
+    ]);
+    statuses.delete("priority:a");
+    expect(click()).toBeUndefined();
+    footer.invalidate();
+    expect(click()).toBeUndefined();
   });
 });
 
