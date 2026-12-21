@@ -1367,6 +1367,7 @@ describe("tool-call-markers with Pi's real renderer", () => {
             args: '{"path":"skills/writing-notes/SKILL.md"}',
             status: "ok",
           },
+          { name: "read", args: '{"path":"src/a.ts"}', status: "ok" },
         ],
       },
     });
@@ -1379,17 +1380,18 @@ describe("tool-call-markers with Pi's real renderer", () => {
         .filter(Boolean);
 
     expect(plain()).toEqual([
-      "  ▏¢ 3 calls [⛣ instructions, § skill ×2] → done",
+      "  ▏¢ 4 calls [⛣ instructions, § skill ×2, read] → done",
     ]);
     clickAt(chat, 1, 5, 80);
     expect(plain()).toEqual([
-      "  ▏¢ 3 calls [⛣ instructions, § skill ×2] → done",
+      "  ▏¢ 4 calls [⛣ instructions, § skill ×2, read] → done",
       "  ▏  ⛣ AGENTS.md",
       "  ▏  § skills/writing-prose/SKILL.md",
       "  ▏  § skills/writing-notes/SKILL.md",
+      "  ▏  ● src/a.ts",
     ]);
     expect(isExpanded(row)).toBe(false);
-    clickAt(chat, 2, 5, 80);
+    clickAt(chat, 5, 5, 80);
     expect(isExpanded(row)).toBe(true);
     expect(plain().join("\n")).toContain("FULL RESULT");
   });

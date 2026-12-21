@@ -36,7 +36,6 @@ import {
   type NestedCall,
   nameGroups,
   nestedCalls,
-  planCallLines,
 } from "./codemode-calls.ts";
 
 const OUTER_INSET = 2;
@@ -67,7 +66,7 @@ const GROUPING_PATCHED = Symbol.for("kg.pi.toolGrouping.v1");
 const ANSI_RE = /\u001b\[[0-9;]*m/g;
 const COLLAPSE_PARALLEL_ENV = "PI_TOOL_CALL_MARKERS_COLLAPSE_PARALLEL";
 const EXPANDED_TOOLS_ENV = "PI_ALWAYS_EXPANDED_TOOL_CALL_MARKERS";
-// `lines` switches collapsed codemode rows to the fixed-height lines view.
+// `lines` starts codemode rows in the call-lines view.
 const CODEMODE_VIEW_ENV = "PI_TOOL_CALL_MARKERS_CODEMODE";
 
 type ThemeLike = {
@@ -861,8 +860,6 @@ function renderedCallSummary(
 // prefix and first-line handling mirror pi-codemode's parseCodemodeSource;
 // anything absent or unparsable shows no options.
 const CODEMODE_OPTIONS_PREFIX = "// @options:";
-// The lines view reserves at most this many call lines.
-const CODEMODE_MAX_CALL_LINES = 3;
 const SEARCH_TOOLS: ReadonlySet<string> = new Set([
   "grep",
   "ffgrep",
@@ -904,20 +901,12 @@ function codemodeOptionsLabel(row: ToolExecutionRow): string | undefined {
   return sanitizeInline(formatOptions(parsed)) || undefined;
 }
 
-// How many call lines the lines view reserves. While running, the script
-// text fixes it so the block never changes height; once settled, runtime
-// calls count too so a loop over one call site still gets its lines view.
-function codemodeCallLineCount(row: ToolExecutionRow): number {
-  const sites = callSites(codemodeScript(row)).length;
-  const count = isPendingRow(row)
-    ? sites
-    : Math.max(sites, nestedCalls(row.result?.details).length);
-  return Math.min(CODEMODE_MAX_CALL_LINES, count);
-}
-
-// A row with at most one call line draws one line in every view.
 function codemodeHasLinesView(row: ToolExecutionRow): boolean {
-  return row.toolName === "codemode" && codemodeCallLineCount(row) >= 2;
+  return (
+    row.toolName === "codemode" &&
+    (callSites(codemodeScript(row)).length > 1 ||
+      nestedCalls(row.result?.details).length > 1)
+  );
 }
 
 function codemodeView(
@@ -1087,9 +1076,8 @@ function codemodeTail(
 
 // A collapsed codemode row. A script with one call site and at most one
 // call is a single call line. Otherwise a header lists the calls, and the
-// lines view adds the reserved call lines below it: failures take the shown
-// lines first, and the last line summarizes calls past the reserve. Scripts
-// that name no tools keep the ordinary summary row.
+// lines view shows each call in start order. Scripts that name no tools
+// keep the ordinary summary row.
 function codemodeRowLines(
   row: ToolExecutionRow,
   width: number,
@@ -1109,7 +1097,6 @@ function codemodeRowLines(
   const suffix = fgCollapsed(theme, color, "…");
   const anchor = collapsedAnchor(theme, color, "¢");
   const budget = Math.max(1, width - visibleWidth(anchor));
-  const lineCount = codemodeCallLineCount(row);
   const headline = (content: string, single: boolean) =>
     anchor +
     fitSummaryTail(
@@ -1119,7 +1106,7 @@ function codemodeRowLines(
       suffix,
     );
 
-  if (lineCount <= 1 && calls.length <= 1) {
+  if (sites.length <= 1 && calls.length <= 1) {
     const call = calls[0];
     const options = codemodeOptionsLabel(row);
     const content =
@@ -1131,22 +1118,17 @@ function codemodeRowLines(
   }
 
   const lines = [headline(codemodeHeaderText(row, calls, theme, color), false)];
-  if (lineCount <= 1 || codemodeView(row, state) === "line") return lines;
+  if (codemodeView(row, state) === "line") return lines;
 
   // Call lines keep the rail; their glyphs sit under the header text.
   const callAnchor = collapsedAnchor(theme, "muted", undefined);
   const callBudget = Math.max(1, width - visibleWidth(callAnchor));
   const callSuffix = fgCollapsed(theme, "muted", "…");
-  const { shown, hidden } = planCallLines(calls, lineCount);
-  const texts = shown.map((call) => codemodeCallText(call, theme, true));
-  if (hidden.length > 0) {
-    texts.push(
-      fgCollapsed(theme, "muted", `… +${hidden.length} more: `) +
-        codemodeNamesText(hidden, theme, "muted"),
-    );
+  const texts = calls.map((call) => codemodeCallText(call, theme, true));
+  if (isPendingRow(row)) {
+    for (const site of sites.slice(calls.length))
+      texts.push(codemodePendingText(site, theme));
   }
-  for (let index = texts.length; index < lineCount; index++)
-    texts.push(codemodePendingText(sites[index] ?? "tool", theme));
   for (const text of texts)
     lines.push(callAnchor + fitSummary(text, callBudget, callSuffix));
   return lines;

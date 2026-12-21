@@ -31,14 +31,6 @@ export type NameGroup = {
   readonly status: NestedCallStatus;
 };
 
-// The calls a fixed number of call lines show. When the calls outnumber
-// the lines, failures take the shown lines first and the last line
-// summarizes the rest.
-export type CallLines = {
-  readonly shown: readonly NestedCall[];
-  readonly hidden: readonly NestedCall[];
-};
-
 const STATUSES: ReadonlySet<string> = new Set([
   "running",
   "ok",
@@ -169,24 +161,6 @@ export function callSites(code: string): string[] {
     if (name) sites.push(name);
   }
   return sites;
-}
-
-export function planCallLines(
-  calls: readonly NestedCall[],
-  lines: number,
-): CallLines {
-  if (calls.length <= lines) return { shown: calls, hidden: [] };
-  const visible = Math.max(0, lines - 1);
-  const ordered = [
-    ...calls.filter((call) => call.status === "error"),
-    ...calls.filter((call) => call.status !== "error"),
-  ];
-  const shown = new Set(ordered.slice(0, visible));
-  return {
-    // Shown calls keep their start order; failures only win the lines.
-    shown: calls.filter((call) => shown.has(call)),
-    hidden: calls.filter((call) => !shown.has(call)),
-  };
 }
 
 function trimNumber(value: number): string {

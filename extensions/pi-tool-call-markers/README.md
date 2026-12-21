@@ -81,19 +81,18 @@ A script with one call site shows that call instead:
 Search patterns are quoted, and a failed script ends with its script error.
 Options read as `timeout 10s` and `max 2.5k tokens`.
 
-Click a row to show its call lines, and click again for Pi's full view:
+Click a row to see every call in start order. Click again for Pi's full view:
 
 ```text
-  ▏¢ 12 calls [⛣ instructions, read ×9, git, ffgrep] → 1/12 failed · 0.4s
+  ▏¢ 4 calls [⛣ instructions, read, git, ffgrep] → 1/4 failed · 0.4s
   ▏  ⛣ AGENTS.md
   ▏  ● src/missing.ts → ✗ ENOENT: no such file or directory
-  ▏  … +10 more: read ×8, git, ffgrep
+  ▏  $ git status
+  ▏  ○ ffgrep "codemode"
 ```
 
-The script's `tools.` call sites fix the number of call lines, at most three,
-before any call runs, so the block keeps one height while it runs and after
-it settles. Failed calls take the visible lines first; a last line summarizes
-calls past the reserve. Collapsing from the full view returns to one line.
+While the script runs, placeholders show calls that haven’t started yet.
+Loops add a line for each call. Collapsing the full view returns to one line.
 Ctrl+O still expands or collapses every row at once.
 
 ## Subagent plans

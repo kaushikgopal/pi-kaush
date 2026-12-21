@@ -608,7 +608,7 @@ describe("tool-call-markers grouping", () => {
       ]);
     });
 
-    test("summarizes calls past the reserve, failures first", () => {
+    test("shows every call in start order, including failures", () => {
       reinstallWithCodemodeView("lines");
       const chat = new MockContainer();
       const calls = Array.from({ length: 10 }, (_, index) => ({
@@ -630,8 +630,17 @@ describe("tool-call-markers grouping", () => {
       expect(renderPlain(chat).split("\n")).toEqual([
         "  ▏¢ 12 calls [read ×10, git, ffgrep] → 1/12 failed",
         "  ▏  ● src/0.ts",
+        "  ▏  ● src/1.ts",
+        "  ▏  ● src/2.ts",
+        "  ▏  ● src/3.ts",
+        "  ▏  ● src/4.ts",
+        "  ▏  ● src/5.ts",
         "  ▏  ● src/missing.ts → ✗ ENOENT",
-        "  ▏  … +10 more: read ×8, git, ffgrep",
+        "  ▏  ● src/7.ts",
+        "  ▏  ● src/8.ts",
+        "  ▏  ● src/9.ts",
+        "  ▏  $ git status",
+        '  ▏  ○ ffgrep "codemode"',
       ]);
     });
 
@@ -646,7 +655,7 @@ describe("tool-call-markers grouping", () => {
       expect(renderPlain(chat)).toBe('  ▏¢ ○ ffgrep "codemode" → done');
     });
 
-    test("single-call-site loops expand once settled, keep one line while running", () => {
+    test("shows loop calls as they arrive and after settlement", () => {
       reinstallWithCodemodeView("lines");
       const code = "for (const path of paths) await tools.read({ path });";
       const calls = [
@@ -664,7 +673,10 @@ describe("tool-call-markers grouping", () => {
       ];
       const running = new MockContainer();
       running.addChild(codemodeRow(code, calls.slice(0, 2), { partial: true }));
-      expect(renderPlain(running).split("\n")).toHaveLength(1);
+      expect(renderPlain(running).split("\n").slice(1)).toEqual([
+        "  ▏  ⛣ AGENTS.md",
+        "  ▏  § skills/writing-prose/SKILL.md",
+      ]);
 
       const settled = new MockContainer();
       settled.addChild(codemodeRow(code, calls));
