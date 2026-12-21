@@ -12,37 +12,54 @@ Restart Pi or run `/reload`.
 
 ## What it shows
 
-The footer starts just below the prompt, with no blank row. It shows the project, branch, session name, cost, and context usage on the left when available. On the right, it shows priority badges, the active agent, and the model with its thinking level. Pi's native working indicator stays in the chat.
+The footer starts just below the prompt, with no blank row. It shows the project, branch, session name, cost, and context usage on the left when available. On the right, it shows priority badges, the active agent, the provider, and the model with its thinking level. Pi's native working indicator stays in the chat.
 
 ### As the terminal narrows
 
-Here’s the same footer at different widths, with an active `reviewer` agent and a `2 workers` priority badge. The widths are examples: longer labels can make a field disappear sooner.
+Each step hides one detail, most expendable first. The right side starts with the provider, the full model name, and the full thinking level. As space shrinks, the thinking level shortens and the provider drops. The left side then gives up its path, cost, and branch, and the active agent drops before the model name is shortened. At the smallest widths, only the model's family name remains.
 
-| Columns | Left side                                      | Right side                            | What changed                                         |
-| ------: | ---------------------------------------------- | ------------------------------------- | ---------------------------------------------------- |
-|     100 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • 6.2 sol • hi` | Everything fits                                      |
-|      74 | `project (main) $0.55 • 44.6%/262k`            | `2 workers • reviewer • 6.2 sol • hi` | Full path becomes the folder name                    |
-|      68 | `project (main) 44.6%/262k`                    | `2 workers • reviewer • 6.2 sol • hi` | Cost drops                                           |
-|      62 | `project (main) 44.6%/262k`                    | `2 workers • 6.2 sol • hi`            | Active agent drops                                   |
-|      54 | `project 44.6%/262k`                           | `2 workers • 6.2 sol • hi`            | Branch drops                                         |
-|      40 | `project`                                      | `2 workers• 6.2 sol• hi`              | Compact layout removes the space before each dot     |
-|      34 | —                                              | `2 workers• 6.2 sol• hi`              | Folder no longer fits beside the badge               |
-|      25 | `project`                                      | `6.2 sol• hi`                         | Badge no longer fits, so the folder fits again       |
-|      19 | —                                              | `6.2 sol• hi`                         | Only the model and thinking level fit                |
-|      14 | —                                              | `sol• hi`                             | Model version drops; nickname and thinking level fit |
-|      10 | —                                              | `sol`                                 | Thinking level drops to keep the whole nickname      |
+This works for any provider. The provider label comes from Pi, so it reads `OpenAI Codex`, `Anthropic`, `Google`, or `OpenRouter`. GPT, Claude, and Gemini model names shorten to their version and family, then to the family alone:
 
-At 40 columns or fewer, the left side shows at most the folder name. Priority badges appear only when they fit beside the model and thinking level. At the smallest widths, the footer drops the thinking label rather than cutting it in half.
+| Full name                     | Shorter     | Shortest |
+| ----------------------------- | ----------- | -------- |
+| `GPT-6.2 Sol`                 | `6.2 Sol`   | `Sol`    |
+| `Claude Opus 5.5`             | `Opus 5.5`  | `Opus`   |
+| `Gemini 4 Neon`               | `4 Neon`    | `Neon`   |
+| `Anthropic: Claude Haiku 5.5` | `Haiku 5.5` | `Haiku`  |
 
-`GPT-6.2 Sol` becomes `6.2 sol` when it fits and `sol` when it doesn't. Claude and Gemini already drop the version for recognized nicknames: `Claude Opus 5.5` shows as `opus`, and `Gemini 4 Neon` shows as `neon`. Thinking labels keep their colors: `off`, `min`, `low`, `med`, `hi`, `xhi`, and `max`. Context usage changes color at 60% and 80%.
+Other names, such as `Llama 4 Maverick`, stay whole and clip with `…` only when nothing else fits.
+
+Here’s one footer at different terminal widths. Exact cutoffs depend on the labels.
+
+| Columns | Left side                                      | Right side                                                 | What changed                                                                        |
+| ------: | ---------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+|     106 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • OpenAI Codex • GPT-6.2 Sol • high` | Everything fits                                                                     |
+|     105 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • OpenAI Codex • GPT-6.2 Sol • hi`   | Thinking level shortens                                                             |
+|     103 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • GPT-6.2 Sol • hi`                  | Provider drops                                                                      |
+|      88 | `project (main) $0.55 • 44.6%/262k`            | `2 workers • reviewer • GPT-6.2 Sol • hi`                  | Full path becomes the folder name                                                   |
+|      77 | `project (main) 44.6%/262k`                    | `2 workers • reviewer • GPT-6.2 Sol • hi`                  | Cost drops                                                                          |
+|      69 | `project (main) 44.6%/262k`                    | `2 workers • GPT-6.2 Sol • hi`                             | Active agent drops                                                                  |
+|      58 | `project 44.6%/262k`                           | `2 workers • GPT-6.2 Sol • hi`                             | Branch drops                                                                        |
+|      51 | `project 44.6%/262k`                           | `2 workers • 6.2 Sol • hi`                                 | Model name shortens                                                                 |
+|      40 | `project`                                      | `2 workers• GPT-6.2 Sol• hi`                               | Compact layout keeps only the folder on the left, so the full model name fits again |
+|      38 | `project`                                      | `2 workers• 6.2 Sol• hi`                                   | Model name shortens                                                                 |
+|      34 | —                                              | `2 workers• 6.2 Sol• hi`                                   | Folder drops                                                                        |
+|      25 | `project`                                      | `6.2 Sol• hi`                                              | Badge drops; folder fits again                                                      |
+|      23 | —                                              | `6.2 Sol• hi`                                              | Folder drops                                                                        |
+|      14 | —                                              | `Sol• hi`                                                  | Only the family name and thinking level fit                                         |
+|      10 | —                                              | `Sol`                                                      | Thinking level drops to keep the whole family name                                  |
+
+On the right, the footer puts one space on each side of a middle dot. At 40 columns or fewer, it keeps only the space after the dot.
+
+Thinking labels keep their colors in either form. The short labels are `off`, `min`, `low`, `med`, `hi`, `xhi`, and `max`. Context usage changes color at 60% and 80%.
 
 ### More stats on demand
 
-Run `/footer-more-stats [on|off|toggle]` for a second row with cumulative token counts, cache hit rate, the provider when more than one is available, and extension statuses such as MCP. It's off by default:
+Run `/footer-more-stats [on|off|toggle]` for a second row with cumulative token counts, cache hit rate, and extension statuses such as MCP. If you have multiple providers, this row also shows the current provider when it doesn't fit on the main row. It's off by default:
 
 ```text
-  ~/dev/per/aikado (master) $0.55 • 44.6%/262k                    6.2 sol • hi
-  ↑228k ↓72k ¢99.6% • (provider) • 🔌 2/3
+  /workspace/project (main) $0.55 • 44.6%/262k               OpenAI Codex • GPT-6.2 Sol • high
+  ↑228k ↓72k ¢99.6% • 🔌 2/3
 ```
 
 Statuses with a `below-footer:` key appear on their own dim rows whether or not stats are on. Keys sort alphabetically. The footer splits values on newlines, strips terminal controls, and clips long lines to the terminal width. The extension exports the prefix as `BELOW_FOOTER_PREFIX`.

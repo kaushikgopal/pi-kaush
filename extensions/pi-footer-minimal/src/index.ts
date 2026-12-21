@@ -98,26 +98,52 @@ const THINKING_DISPLAY: Record<
   max: { label: "max", color: "thinkingMax" },
 };
 
+/** One model name at decreasing levels of detail; each step fits in less space. */
 interface ModelLabel {
-  readonly text: string;
+  readonly full: string;
+  /** Without provider decoration or the family prefix, such as `6.2 Sol`. */
+  readonly compact: string;
+  /** The model's family name, such as `Sol` or `Opus`, when known. */
   readonly nickname?: string;
 }
 
-function formatModelLabel(label: string): ModelLabel {
-  const gpt = /^gpt[- ]+(\d+(?:\.\d+)*)(?:[- ]+(.+))?$/i.exec(label);
-  if (gpt?.[1]) {
-    const nickname = gpt[2]?.toLowerCase();
-    return nickname
-      ? { text: `${gpt[1]} ${nickname}`, nickname }
-      : { text: gpt[1] };
-  }
+// Words that name a model line rather than a model; each is followed by a
+// version and/or a family name (`Claude Opus 5.5`, `GPT-6.2 Sol`).
+const MODEL_LINES = ["gpt", "claude", "gemini"];
+const NUMBER = /^\d+(?:\.\d+)*$/;
+const DATE = /^\d{8}$/;
 
-  const claude = /^claude[- ]+(?:[\d.-]+[- ]+)?(opus|sonnet|haiku)\b/i.exec(
-    label,
-  );
-  const gemini = /^gemini[- ]+(?:[\d.-]+[- ]+)?(neon|carbon)\b/i.exec(label);
-  const nickname = (claude?.[1] ?? gemini?.[1])?.toLowerCase();
-  return nickname ? { text: nickname, nickname } : { text: label };
+function parseModelName(name: string): Omit<ModelLabel, "full"> | undefined {
+  const words = name.split(/[\s-]+/).filter((word) => word && !DATE.test(word));
+  if (!MODEL_LINES.includes(words[0]?.toLowerCase() ?? "")) return undefined;
+  // Keep the provider's word order, joining ID-style versions (`3-5` → `3.5`).
+  const parts: string[] = [];
+  let previousWasNumber = false;
+  for (const word of words.slice(1)) {
+    const isNumber = NUMBER.test(word);
+    if (isNumber && previousWasNumber) parts[parts.length - 1] += `.${word}`;
+    else parts.push(word);
+    previousWasNumber = isNumber;
+  }
+  // The first non-version word is the family (`Sol`, `Opus`, `Flash`).
+  const nickname = parts.find((word) => !NUMBER.test(word));
+  if (!nickname || parts.length < 2) return undefined;
+  return { compact: parts.join(" "), nickname };
+}
+
+function formatModelLabel(label: string): ModelLabel {
+  // Gateways and wrappers decorate names: `Anthropic: Claude Opus 5.5`,
+  // `Claude Haiku 4.5 (latest)`, `Default (Claude Opus 5.5)`.
+  const parenthetical = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(label);
+  const candidates = [
+    parenthetical?.[2],
+    (parenthetical?.[1] ?? label).replace(/^[^:]+:\s+/, ""),
+  ];
+  for (const candidate of candidates) {
+    const parsed = candidate ? parseModelName(candidate.trim()) : undefined;
+    if (parsed) return { full: label, ...parsed };
+  }
+  return { full: label, compact: label };
 }
 
 interface UsageTotals {
@@ -217,8 +243,9 @@ interface FooterModel {
   readonly modelLabel: ModelLabel;
   /** Present only for reasoning models. */
   readonly thinkingLevel: ThinkingLevel | undefined;
-  /** Present only when more than one provider is available. */
+  /** The provider's display name, such as `OpenAI Codex` or `Anthropic`. */
   readonly provider: string | undefined;
+  readonly showProviderInStats: boolean;
   readonly activeAgent: string | undefined;
   readonly priorityStatuses: readonly (readonly [key: string, text: string])[];
   /** Remaining statuses for the stats line, sorted by key. */
@@ -253,10 +280,10 @@ function collectFooterData(
     },
     modelLabel: formatModelLabel(model?.name || model?.id || "no-model"),
     thinkingLevel: model?.reasoning ? env.thinkingLevel() : undefined,
-    provider:
-      model && footerData.getAvailableProviderCount() > 1
-        ? model.provider
-        : undefined,
+    provider: model?.provider
+      ? ctx.modelRegistry.getProviderDisplayName(model.provider)
+      : undefined,
+    showProviderInStats: footerData.getAvailableProviderCount() > 1,
     activeAgent: statuses.get(ACTIVE_AGENT_STATUS) || undefined,
     priorityStatuses: Array.from(statuses.entries())
       .filter(([key]) => key.startsWith(PRIORITY_STATUS_PREFIX))
@@ -309,6 +336,7 @@ function layoutMainLine(
   compact: boolean,
   theme: Theme,
 ): {
+  providerVisible: boolean;
   line: string;
   spans: Array<{ key: string; text: string; start: number; end: number }>;
 } {
@@ -346,77 +374,125 @@ function layoutMainLine(
   const separator = compact ? "• " : " • ";
   const separatorWidth = visibleWidth(separator);
   const dimSeparator = theme.fg("dim", separator);
-  // Right: [active agent •] model • thinking
-  const { text, nickname } = model.modelLabel;
-  const thinking =
-    model.thinkingLevel === undefined
-      ? undefined
-      : THINKING_DISPLAY[model.thinkingLevel];
-  const thinkingSuffix = thinking
-    ? theme.fg(thinking.color, `${separator}${thinking.label}`)
-    : "";
-  const widthWithThinking = contentWidth - visibleWidth(thinkingSuffix);
+  const { full, compact: compactLabel, nickname } = model.modelLabel;
+  const level = model.thinkingLevel;
+  const thinking = level === undefined ? undefined : THINKING_DISPLAY[level];
+  const formatThinking = (label: string | undefined) =>
+    thinking && label ? theme.fg(thinking.color, separator + label) : "";
+  const widthWithThinking =
+    contentWidth - visibleWidth(formatThinking(thinking?.label));
   // Keep the whole nickname before spending space on thinking or the version.
-  const suffix =
+  const compactThinking =
     widthWithThinking > 1 &&
     (!nickname || visibleWidth(nickname) <= widthWithThinking)
-      ? thinkingSuffix
-      : "";
-  const modelWidth = suffix ? widthWithThinking : contentWidth;
+      ? thinking?.label
+      : undefined;
+  const modelWidth = compactThinking ? widthWithThinking : contentWidth;
   const label =
-    nickname && visibleWidth(text) > widthWithThinking ? nickname : text;
-  const rightCore =
-    truncateToWidth(theme.fg("muted", label), modelWidth, suffix ? "…" : "") +
-    suffix;
-  const agentPrefix =
-    !compact && model.activeAgent ? `${model.activeAgent}${dimSeparator}` : "";
+    nickname && visibleWidth(compactLabel) > widthWithThinking
+      ? nickname
+      : compactLabel;
+  const leanLabel = truncateToWidth(
+    theme.fg("muted", label),
+    modelWidth,
+    compactThinking ? "…" : "",
+  );
+  const leanCore = leanLabel + formatThinking(compactThinking);
   const priority = [];
   let priorityPrefix = "";
-  let remaining = contentWidth - visibleWidth(rightCore);
+  let remaining = contentWidth - visibleWidth(leanCore);
   for (const [key, text] of model.priorityStatuses) {
     const label = sanitize(text);
     const width = visibleWidth(label);
     const cellWidth = width + separatorWidth;
     if (!width || cellWidth > remaining) continue;
-    priority.push({ key, text, width, cellWidth });
+    priority.push({ key, text, width });
     priorityPrefix += label + dimSeparator;
     remaining -= cellWidth;
   }
-  const rightLean = `${priorityPrefix}${agentPrefix}${rightCore}`;
+  const agentPrefix =
+    !compact && model.activeAgent ? model.activeAgent + dimSeparator : "";
 
+  // Right-side model detail, most to least: provider and full thinking level,
+  // provider and short level, full model name, then the short model name.
+  type ModelDetail = { readonly core: string; readonly provider: boolean };
+  const fullLabel = theme.fg("muted", full);
+  const shortThinking = formatThinking(thinking?.label);
+  const provider = model.provider
+    ? theme.fg("dim", model.provider) + dimSeparator
+    : "";
+  const hasProvider = Boolean(provider);
+  const withLevel: ModelDetail = {
+    core: provider + fullLabel + formatThinking(level),
+    provider: hasProvider,
+  };
+  const withProvider: ModelDetail = {
+    core: provider + fullLabel + shortThinking,
+    provider: hasProvider,
+  };
+  const fullName: ModelDetail = {
+    core: fullLabel + shortThinking,
+    provider: false,
+  };
+  const shortName: ModelDetail = { core: leanCore, provider: false };
+
+  // One ordered list of layouts, widest first. Each step hides one more
+  // detail, so narrowing the terminal never brings a hidden detail back.
+  const layouts: Array<[left: string, agent: string, detail: ModelDetail]> =
+    compact
+      ? [
+          // Compact frees the left side; don't spend it re-adding the provider.
+          [folder, "", fullName],
+          [folder, "", shortName],
+          ["", "", shortName],
+        ]
+      : [
+          [leftFull, agentPrefix, withLevel],
+          [leftFull, agentPrefix, withProvider],
+          [leftFull, agentPrefix, fullName],
+          [leftFlat, agentPrefix, fullName],
+          [leftFlatNoCost, agentPrefix, fullName],
+          [leftFlatNoCost, "", fullName],
+          [leftNoBranch, "", fullName],
+          [leftNoBranch, "", shortName],
+        ];
   const fits = (l: string, r: string) =>
     visibleWidth(l) + (l ? 2 : 0) + visibleWidth(r) <= contentWidth;
-  let usedLeft = leftFull;
-  let usedRight = rightLean;
-  if (compact) {
-    usedLeft = fits(folder, usedRight) ? folder : "";
-  } else {
-    if (!fits(usedLeft, usedRight)) usedLeft = leftFlat;
-    if (!fits(usedLeft, usedRight)) usedLeft = leftFlatNoCost;
-    if (!fits(usedLeft, usedRight)) usedRight = priorityPrefix + rightCore;
-    if (!fits(usedLeft, usedRight)) usedLeft = leftNoBranch;
-  }
+  const chosen =
+    layouts.find(([l, agent, detail]) =>
+      fits(l, priorityPrefix + agent + detail.core),
+    ) ?? layouts[layouts.length - 1]!;
+  const [usedLeft, agent, detail] = chosen;
+  const usedRight = priorityPrefix + agent + detail.core;
+  const providerVisible = detail.provider;
 
-  let position = contentWidth - visibleWidth(usedRight);
+  // Only the last layout can still overflow; clip the left side, never the model.
+  const leftSpace = contentWidth - visibleWidth(usedRight);
   const left = fits(usedLeft, usedRight)
     ? usedLeft
     : truncateToWidth(
         usedLeft,
-        Math.max(0, position - 2),
+        Math.max(0, leftSpace - 2),
         theme.fg("dim", "..."),
       );
+
+  let position = contentWidth - visibleWidth(usedRight);
   const padding = " ".repeat(position - visibleWidth(left));
   const line = left + theme.fg("dim", padding) + usedRight;
-  const spans = priority.map(({ key, text, width, cellWidth }) => {
+  const spans = priority.map(({ key, text, width }) => {
     const start = position;
-    position += cellWidth;
+    position += width + separatorWidth;
     return { key, text, start, end: start + width };
   });
-  return { line, spans };
+  return { line, spans, providerVisible };
 }
 
 /** Optional stats line: token stats • provider • other statuses. */
-function layoutStatsLine(model: FooterModel, theme: Theme): string {
+function layoutStatsLine(
+  model: FooterModel,
+  providerVisible: boolean,
+  theme: Theme,
+): string {
   const { input, output, cacheRead, cacheWrite } = model.usage;
   const tokenBits: string[] = [];
   if (input) tokenBits.push(`↑${formatTokens(input)}`);
@@ -431,7 +507,7 @@ function layoutStatsLine(model: FooterModel, theme: Theme): string {
     .filter((bit) => visibleWidth(bit) > 0);
   const bits: string[] = [];
   if (tokenBits.length > 0) bits.push(theme.fg("dim", tokenBits.join(" ")));
-  if (model.provider !== undefined)
+  if (model.provider && model.showProviderInStats && !providerVisible)
     bits.push(theme.fg("dim", `(${model.provider})`));
   if (statusBits.length > 0) bits.push(statusBits.join(" "));
   return bits.join(theme.fg("dim", " • "));
@@ -462,7 +538,7 @@ function layoutFooter(
   }));
   const lines = [padFooterLine(main.line, width)];
   if (model.stats === "shown") {
-    const statsLine = layoutStatsLine(model, theme);
+    const statsLine = layoutStatsLine(model, main.providerVisible, theme);
     if (statsLine)
       lines.push(
         padFooterLine(

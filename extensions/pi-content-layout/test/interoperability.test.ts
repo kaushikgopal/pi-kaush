@@ -145,6 +145,7 @@ function setup(order: "inline-first" | "layout-first", markersFirst = false) {
       reasoning: false,
       contextWindow: 262_000,
     },
+    modelRegistry: { getProviderDisplayName: (provider: string) => provider },
     sessionManager: {
       getCwd: () => "/workspace/project",
       getSessionName: () => undefined,

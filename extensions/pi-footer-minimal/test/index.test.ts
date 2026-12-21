@@ -17,6 +17,13 @@ const theme = {
     `${options.dim ? "\x1b[2m" : ""}${options.fg === "dim" ? "\x1b[38;5;245m" : ""}${text}\x1b[22m\x1b[39m`,
 };
 
+// Pi's registry names providers for display; unknown IDs fall back to the ID.
+const PROVIDER_NAMES: Record<string, string> = {
+  "openai-codex": "OpenAI Codex",
+  anthropic: "Anthropic",
+  google: "Google",
+};
+
 type HarnessOptions = {
   entries?: any[];
   contextUsage?: { percent: number | null; contextWindow: number } | undefined;
@@ -28,6 +35,7 @@ type HarnessOptions = {
     reasoning: boolean;
     contextWindow: number;
   }>;
+  providerCount?: number;
   thinkingLevel?: string;
   footerTheme?: {
     fg(color: string, text: string): string;
@@ -101,6 +109,10 @@ function createHarness(options: HarnessOptions = {}) {
       contextWindow: 262_000,
       ...options.model,
     },
+    modelRegistry: {
+      getProviderDisplayName: (provider: string) =>
+        PROVIDER_NAMES[provider] ?? provider,
+    },
     sessionManager: {
       getCwd: () => "/workspace/very/long/project",
       getSessionName: () => "session",
@@ -149,7 +161,7 @@ function createHarness(options: HarnessOptions = {}) {
         {
           getExtensionStatuses: () => options.statuses ?? new Map(),
           getGitBranch: () => "branch",
-          getAvailableProviderCount: () => 2,
+          getAvailableProviderCount: () => options.providerCount ?? 2,
           onBranchChange: () => () => {},
         },
       );
@@ -164,6 +176,10 @@ function widthFor(left: string, right: string): number {
 
 function mainLine(footer: Footer, width: number): string {
   return footer.render(width)[0]!;
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function plain(text: string): string {
@@ -192,7 +208,7 @@ describe("edge padding", () => {
 
     const lines = footer.render(80);
     expect(lines).toHaveLength(2);
-    expect(lines[0]).not.toContain("(provider)");
+    expect(lines[0]).not.toContain("provider");
     expect(lines[1]).toContain("(provider)");
     for (const line of lines) {
       expect(visibleWidth(line)).toBe(80);
@@ -200,6 +216,16 @@ describe("edge padding", () => {
       expect(line.endsWith("  ")).toBe(true);
       expect(line[2]).not.toBe(" ");
     }
+  });
+
+  test("does not repeat the provider in stats when it fits on the main row", () => {
+    const harness = createHarness({ model: { provider: "openai-codex" } });
+    const footer = harness.start();
+    harness.commands.get("footer-more-stats")?.("on", harness.context);
+
+    const [main, stats] = footer.render(120);
+    expect(main).toContain("OpenAI Codex • model");
+    expect(stats?.trim()).toBe("↑1 ↓1");
   });
 
   test("drops the inset and uses the full width below the threshold", () => {
@@ -235,13 +261,16 @@ describe("narrow footer degradation", () => {
     expect(noBranch).toMatch(/^project • session 44\.6%\/262k +model$/);
   });
 
-  test("uses one space per middle dot only in compact mode", () => {
+  test("uses two spaces per dot at regular widths and one in compact mode", () => {
     const footer = createHarness({
       model: { reasoning: true },
       thinkingLevel: "high",
       statuses: new Map([["priority:workers", "2 workers"]]),
     }).start();
 
+    expect(mainLine(footer, 120)).toContain(
+      "2 workers • provider • model • high",
+    );
     expect(mainLine(footer, 41)).toContain("2 workers • model • hi");
     expect(mainLine(footer, 40)).toContain("2 workers• model• hi");
   });
@@ -252,13 +281,15 @@ describe("narrow footer degradation", () => {
       thinkingLevel: "xhigh",
     }).start();
 
-    expect(mainLine(footer, 40).trim()).toMatch(/^project +6\.2 sol• xhi$/);
-    expect(mainLine(footer, 25)).toBe("  project  6.2 sol• xhi  ");
+    expect(mainLine(footer, 40).trim()).toMatch(
+      /^project +.*GPT-6\.2 Sol• xhi$/,
+    );
+    expect(mainLine(footer, 25)).toBe("  project  6.2 Sol• xhi  ");
     const smallest = mainLine(footer, 24);
-    expect(smallest.trim()).toBe("6.2 sol• xhi");
-    expect(smallest.endsWith("6.2 sol• xhi  ")).toBe(true);
+    expect(smallest.trim()).toMatch(/^(GPT-)?6\.2 Sol• xhi$/);
+    expect(smallest.endsWith("Sol• xhi  ")).toBe(true);
     const wider = plain(mainLine(footer, 41)).trim();
-    expect(wider).toMatch(/^project .*6\.2 sol • xhi$/);
+    expect(wider).toMatch(/^project .*6\.2 Sol • xhi$/);
     expect(wider).not.toContain("(branch)");
     expect(mainLine(footer, 80)).toContain(
       "(branch) • session $1.23 • 44.6%/262k",
@@ -266,8 +297,78 @@ describe("narrow footer degradation", () => {
   });
 
   test.each([
-    ["GPT-6.2 Sol", "6.2 sol• hi", "sol• hi", "sol"],
-    ["Claude Opus 5.5", "opus• hi", "opus• hi", "opus"],
+    [
+      "GPT-6.2 Sol",
+      "openai-codex",
+      [
+        "OpenAI Codex • GPT-6.2 Sol • high",
+        "OpenAI Codex • GPT-6.2 Sol • hi",
+        "GPT-6.2 Sol • hi",
+        "6.2 Sol• hi",
+      ],
+      "Sol",
+    ],
+    [
+      "Claude Opus 5.5",
+      "anthropic",
+      [
+        "Anthropic • Claude Opus 5.5 • high",
+        "Anthropic • Claude Opus 5.5 • hi",
+        "Claude Opus 5.5 • hi",
+        "Opus 5.5• hi",
+      ],
+      "Opus",
+    ],
+    [
+      "Gemini 4 Neon",
+      "google",
+      [
+        "Google • Gemini 4 Neon • high",
+        "Google • Gemini 4 Neon • hi",
+        "Gemini 4 Neon • hi",
+        "4 Neon• hi",
+      ],
+      "Neon",
+    ],
+  ])(
+    "discloses %s detail in order as space returns",
+    (name, provider, steps, nickname) => {
+      const footer = createHarness({
+        model: { name, provider, reasoning: true },
+        providerCount: 1,
+        thinkingLevel: "high",
+      }).start();
+      const left =
+        "/workspace/very/long/project (branch) • session $1.23 • 44.6%/262k";
+      const [withLevel, withProvider, fullName, compact] = steps as [
+        string,
+        string,
+        string,
+        string,
+      ];
+
+      // Provider and thinking detail drop while the full path still fits.
+      for (const right of [withLevel, withProvider, fullName]) {
+        expect(mainLine(footer, widthFor(left, right)).trim()).toBe(
+          `${left}  ${right}`,
+        );
+      }
+      // The left side gives up its detail before the model name shortens.
+      expect(mainLine(footer, widthFor(left, fullName) - 1).trim()).toMatch(
+        new RegExp(`^project .*  ${escape(fullName)}$`),
+      );
+      expect(mainLine(footer, visibleWidth(compact) + 4).trim()).toBe(compact);
+      const narrow = `${nickname}• hi`;
+      expect(mainLine(footer, visibleWidth(narrow) + 4).trim()).toBe(narrow);
+      expect(mainLine(footer, visibleWidth(nickname) + 4).trim()).toBe(
+        nickname,
+      );
+    },
+  );
+
+  test.each([
+    ["GPT-6.2 Sol", "6.2 Sol• hi", "Sol• hi", "Sol"],
+    ["Claude Opus 5.5", "Opus• hi", "Opus• hi", "Opus"],
   ])(
     "keeps the nickname for %s as the footer narrows",
     (name, full, narrow, tiny) => {
@@ -458,7 +559,7 @@ describe("priority statuses", () => {
     const harness = createHarness({ statuses });
     const footer = harness.start();
     expect(plain(mainLine(footer, 120))).toContain(
-      "表 2 • zulu • agent • model",
+      "表 2 • zulu • agent • provider • model",
     );
     harness.commands.get("footer-more-stats")?.("on", harness.context);
     const lines = footer.render(120);
@@ -576,25 +677,33 @@ describe("extension status and command boundaries", () => {
       },
     }).start();
 
-    expect(mainLine(footer, 100)).toContain(`\x1b[35m • ${label}\x1b[0m`);
+    expect(mainLine(footer, 120)).toContain(`\x1b[35m • ${level}\x1b[0m`);
+    expect(mainLine(footer, 18)).toContain(`\x1b[35m• ${label}\x1b[0m`);
   });
 
   test.each([
-    [{ name: "GPT-6.2 Sol" }, "6.2 sol"],
-    [{ name: "", id: "gpt-6.2-sol" }, "6.2 sol"],
-    [{ name: "Claude Opus 4.8" }, "opus"],
-    [{ name: "Claude 3.7 Sonnet" }, "sonnet"],
-    [{ name: "", id: "claude-3-5-haiku-20241022" }, "haiku"],
-    [{ name: "Gemini 4 Neon" }, "neon"],
-    [{ name: "", id: "gemini-4-carbon" }, "carbon"],
-    [{ name: "Gemini 3.5 Flash" }, "Gemini 3.5 Flash"],
+    ["GPT-6.2 Sol", "6.2 Sol"],
+    ["gpt-6.2-sol", "6.2 sol", true],
+    ["Claude Opus 4.8", "Opus 4.8"],
+    ["Claude 3.7 Sonnet", "3.7 Sonnet"],
+    ["claude-3-5-haiku-20241022", "3.5 haiku", true],
+    ["Anthropic: Claude Haiku 5.5", "Haiku 5.5"],
+    ["Claude Haiku 4.5 (latest)", "Haiku 4.5"],
+    ["Default (Claude Opus 5.5)", "Opus 5.5"],
+    ["Gemini 4 Neon", "4 Neon"],
+    ["gemini-4-carbon", "4 carbon", true],
+    ["Gemini 3.5 Flash", "3.5 Flash"],
+    ["Llama 4 Maverick", "Llama 4 Maverick"],
   ])(
-    "formats model %j without adding thinking for non-reasoning models",
-    (model, label) => {
+    "shows %s in full when it fits and as %s in limited space, without thinking",
+    (name, label, useId = false) => {
+      const model = useId ? { id: name, name: "" } : { name };
       const footer = createHarness({ model }).start();
 
-      expect(mainLine(footer, 80).trimEnd().endsWith(`  ${label}`)).toBe(true);
-      expect(mainLine(footer, 40).trimEnd().endsWith(`  ${label}`)).toBe(true);
+      expect(
+        mainLine(footer, 120).trimEnd().endsWith(`provider • ${name}`),
+      ).toBe(true);
+      expect(mainLine(footer, visibleWidth(label) + 4).trim()).toBe(label);
     },
   );
 
