@@ -218,7 +218,7 @@ describe("edge padding", () => {
 });
 
 describe("narrow footer degradation", () => {
-  test("drops fields in order before truncating the left side", () => {
+  test("shortens the path, then drops cost and the branch as space runs out", () => {
     const footer = createHarness().start();
     const full =
       "/workspace/very/long/project (branch) • session $1.23 • 44.6%/262k";
@@ -231,10 +231,64 @@ describe("narrow footer degradation", () => {
     expect(render(widthFor(flat, right))).toBe(`${flat}  ${right}`);
     expect(render(widthFor(noCost, right))).toBe(`${noCost}  ${right}`);
 
-    const truncated = render(widthFor(noCost, right) - 1);
-    expect(truncated).toContain("...");
-    expect(truncated).not.toContain("$1.23");
-    expect(truncated).toMatch(/model$/);
+    const noBranch = render(widthFor(noCost, right) - 1);
+    expect(noBranch).toMatch(/^project • session 44\.6%\/262k +model$/);
+  });
+
+  test("uses one space per middle dot only in compact mode", () => {
+    const footer = createHarness({
+      model: { reasoning: true },
+      thinkingLevel: "high",
+      statuses: new Map([["priority:workers", "2 workers"]]),
+    }).start();
+
+    expect(mainLine(footer, 41)).toContain("2 workers • model • hi");
+    expect(mainLine(footer, 40)).toContain("2 workers• model• hi");
+  });
+
+  test("keeps the folder after dropping the branch, then hides it below its fit width", () => {
+    const footer = createHarness({
+      model: { name: "GPT-6.2 Sol", reasoning: true },
+      thinkingLevel: "xhigh",
+    }).start();
+
+    expect(mainLine(footer, 40).trim()).toMatch(/^project +6\.2 sol• xhi$/);
+    expect(mainLine(footer, 25)).toBe("  project  6.2 sol• xhi  ");
+    const smallest = mainLine(footer, 24);
+    expect(smallest.trim()).toBe("6.2 sol• xhi");
+    expect(smallest.endsWith("6.2 sol• xhi  ")).toBe(true);
+    const wider = plain(mainLine(footer, 41)).trim();
+    expect(wider).toMatch(/^project .*6\.2 sol • xhi$/);
+    expect(wider).not.toContain("(branch)");
+    expect(mainLine(footer, 80)).toContain(
+      "(branch) • session $1.23 • 44.6%/262k",
+    );
+  });
+
+  test.each([
+    ["GPT-6.2 Sol", "6.2 sol• hi", "sol• hi", "sol"],
+    ["Claude Opus 5.5", "opus• hi", "opus• hi", "opus"],
+  ])(
+    "keeps the nickname for %s as the footer narrows",
+    (name, full, narrow, tiny) => {
+      const footer = createHarness({
+        model: { name, reasoning: true },
+        thinkingLevel: "high",
+      }).start();
+
+      expect(mainLine(footer, 15).trim()).toBe(full);
+      expect(mainLine(footer, 14).trim()).toBe(narrow);
+      expect(mainLine(footer, 10).trim()).toBe(tiny);
+    },
+  );
+
+  test("keeps a complete thinking label when the model name needs clipping", () => {
+    const footer = createHarness({
+      model: { name: "Custom Reasoning Model", reasoning: true },
+      thinkingLevel: "medium",
+    }).start();
+
+    expect(plain(mainLine(footer, 16)).trim()).toBe("Custom…• med");
   });
 
   test("drops the active agent before clipping the model", () => {
@@ -437,53 +491,57 @@ describe("priority statuses", () => {
         ["priority:b", "● 2"],
       ]),
     }).start();
-    expect(plain(mainLine(footer, 20))).toContain("● 2 • model");
+    expect(plain(mainLine(footer, 20))).toContain("● 2• model");
     expect(plain(mainLine(footer, 10))).toContain("model");
   });
 
-  test("activates only visible priority cells on a primary click", () => {
-    const statuses = new Map([
-      ["priority:a", "\x1b[31m表 2\x1b[0m"],
-      ["priority:b", "next"],
-      ["other", "ordinary"],
-    ]);
-    const harness = createHarness({ statuses });
-    const footer = harness.start();
-    const line = plain(mainLine(footer, 100));
-    const x = visibleWidth(line.slice(0, line.indexOf("表")));
-    const click = (overrides: Partial<TuiMouseEvent> = {}) =>
-      footer.handleMouse({
-        type: "click",
-        button: "left",
-        x,
-        y: 0,
-        screenX: x,
-        screenY: 0,
-        width: 100,
-        height: 1,
-        shift: false,
-        alt: false,
-        ctrl: false,
-        ...overrides,
-      });
-    expect(click()).toEqual({ handled: true });
-    expect(click({ x: x + 1 })).toEqual({ handled: true });
-    expect(click({ x: x + 7 })).toEqual({ handled: true });
-    expect(click({ x: x + 4 })).toBeUndefined();
-    expect(click({ width: 80 })).toBeUndefined();
-    expect(click({ y: 1 })).toBeUndefined();
-    expect(click({ type: "press" })).toBeUndefined();
-    expect(click({ button: "right" })).toBeUndefined();
-    expect(harness.events).toEqual([
-      { name: "status:activate", data: { key: "priority:a" } },
-      { name: "status:activate", data: { key: "priority:a" } },
-      { name: "status:activate", data: { key: "priority:b" } },
-    ]);
-    statuses.delete("priority:a");
-    expect(click()).toBeUndefined();
-    footer.invalidate();
-    expect(click()).toBeUndefined();
-  });
+  test.each([30, 100])(
+    "activates only visible priority cells at width %d",
+    (width) => {
+      const statuses = new Map([
+        ["priority:a", "\x1b[31m表 2\x1b[0m"],
+        ["priority:b", "next"],
+        ["other", "ordinary"],
+      ]);
+      const harness = createHarness({ statuses });
+      const footer = harness.start();
+      const line = plain(mainLine(footer, width));
+      const nextX = visibleWidth(line.slice(0, line.indexOf("next")));
+      const x = visibleWidth(line.slice(0, line.indexOf("表")));
+      const click = (overrides: Partial<TuiMouseEvent> = {}) =>
+        footer.handleMouse({
+          type: "click",
+          button: "left",
+          x,
+          y: 0,
+          screenX: x,
+          screenY: 0,
+          width,
+          height: 1,
+          shift: false,
+          alt: false,
+          ctrl: false,
+          ...overrides,
+        });
+      expect(click()).toEqual({ handled: true });
+      expect(click({ x: x + 1 })).toEqual({ handled: true });
+      expect(click({ x: nextX })).toEqual({ handled: true });
+      expect(click({ x: nextX - 1 })).toBeUndefined();
+      expect(click({ width: 80 })).toBeUndefined();
+      expect(click({ y: 1 })).toBeUndefined();
+      expect(click({ type: "press" })).toBeUndefined();
+      expect(click({ button: "right" })).toBeUndefined();
+      expect(harness.events).toEqual([
+        { name: "status:activate", data: { key: "priority:a" } },
+        { name: "status:activate", data: { key: "priority:a" } },
+        { name: "status:activate", data: { key: "priority:b" } },
+      ]);
+      statuses.delete("priority:a");
+      expect(click()).toBeUndefined();
+      footer.invalidate();
+      expect(click()).toBeUndefined();
+    },
+  );
 });
 
 describe("extension status and command boundaries", () => {
@@ -501,18 +559,44 @@ describe("extension status and command boundaries", () => {
     expect(footer.render(100)[1]).toContain(expected);
   });
 
-  test("shows the selected thinking level and color", () => {
+  test.each([
+    ["off", "off", "thinkingOff"],
+    ["minimal", "min", "thinkingMinimal"],
+    ["low", "low", "thinkingLow"],
+    ["medium", "med", "thinkingMedium"],
+    ["high", "hi", "thinkingHigh"],
+    ["xhigh", "xhi", "thinkingXhigh"],
+    ["max", "max", "thinkingMax"],
+  ])("shows %s thinking as %s in its theme color", (level, label, color) => {
     const footer = createHarness({
       model: { reasoning: true },
-      thinkingLevel: "high",
+      thinkingLevel: level,
       footerTheme: {
-        fg: (color, text) =>
-          `\x1b[${color === "thinkingHigh" ? "35" : "0"}m${text}\x1b[0m`,
+        fg: (key, text) => `\x1b[${key === color ? "35" : "0"}m${text}\x1b[0m`,
       },
     }).start();
 
-    expect(mainLine(footer, 200)).toContain("\x1b[35m • high\x1b[0m");
+    expect(mainLine(footer, 100)).toContain(`\x1b[35m • ${label}\x1b[0m`);
   });
+
+  test.each([
+    [{ name: "GPT-6.2 Sol" }, "6.2 sol"],
+    [{ name: "", id: "gpt-6.2-sol" }, "6.2 sol"],
+    [{ name: "Claude Opus 4.8" }, "opus"],
+    [{ name: "Claude 3.7 Sonnet" }, "sonnet"],
+    [{ name: "", id: "claude-3-5-haiku-20241022" }, "haiku"],
+    [{ name: "Gemini 4 Neon" }, "neon"],
+    [{ name: "", id: "gemini-4-carbon" }, "carbon"],
+    [{ name: "Gemini 3.5 Flash" }, "Gemini 3.5 Flash"],
+  ])(
+    "formats model %j without adding thinking for non-reasoning models",
+    (model, label) => {
+      const footer = createHarness({ model }).start();
+
+      expect(mainLine(footer, 80).trimEnd().endsWith(`  ${label}`)).toBe(true);
+      expect(mainLine(footer, 40).trimEnd().endsWith(`  ${label}`)).toBe(true);
+    },
+  );
 
   test("warns without changing state for an invalid stats command", async () => {
     const harness = createHarness();

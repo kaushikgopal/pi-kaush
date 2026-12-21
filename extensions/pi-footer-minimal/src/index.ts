@@ -45,6 +45,8 @@ function formatCwdForFooter(cwd: string, home: string | undefined): string {
 // Shared outer inset with the conversation surface; below this width the
 // decoration drops entirely before content is clipped.
 const EDGE_PAD = 2;
+// On phone-sized terminals, the folder name is the only left-side detail.
+const COMPACT_WIDTH = 40;
 
 function padFooterLine(line: string, width: number): string {
   if (width <= EDGE_PAD * 2) return truncateToWidth(line, width, "");
@@ -81,15 +83,42 @@ function belowFooterStatusRows(
     .filter(Boolean);
 }
 
-const THINKING_COLORS: Record<string, ThemeColor> = {
-  off: "thinkingOff",
-  minimal: "thinkingMinimal",
-  low: "thinkingLow",
-  medium: "thinkingMedium",
-  high: "thinkingHigh",
-  xhigh: "thinkingXhigh",
-  max: "thinkingMax",
+type ThinkingLevel = ReturnType<ExtensionAPI["getThinkingLevel"]>;
+
+const THINKING_DISPLAY: Record<
+  ThinkingLevel,
+  { label: string; color: ThemeColor }
+> = {
+  off: { label: "off", color: "thinkingOff" },
+  minimal: { label: "min", color: "thinkingMinimal" },
+  low: { label: "low", color: "thinkingLow" },
+  medium: { label: "med", color: "thinkingMedium" },
+  high: { label: "hi", color: "thinkingHigh" },
+  xhigh: { label: "xhi", color: "thinkingXhigh" },
+  max: { label: "max", color: "thinkingMax" },
 };
+
+interface ModelLabel {
+  readonly text: string;
+  readonly nickname?: string;
+}
+
+function formatModelLabel(label: string): ModelLabel {
+  const gpt = /^gpt[- ]+(\d+(?:\.\d+)*)(?:[- ]+(.+))?$/i.exec(label);
+  if (gpt?.[1]) {
+    const nickname = gpt[2]?.toLowerCase();
+    return nickname
+      ? { text: `${gpt[1]} ${nickname}`, nickname }
+      : { text: gpt[1] };
+  }
+
+  const claude = /^claude[- ]+(?:[\d.-]+[- ]+)?(opus|sonnet|haiku)\b/i.exec(
+    label,
+  );
+  const gemini = /^gemini[- ]+(?:[\d.-]+[- ]+)?(neon|carbon)\b/i.exec(label);
+  const nickname = (claude?.[1] ?? gemini?.[1])?.toLowerCase();
+  return nickname ? { text: nickname, nickname } : { text: label };
+}
 
 interface UsageTotals {
   readonly input: number;
@@ -185,9 +214,9 @@ interface FooterModel {
     readonly percent: number | undefined;
     readonly window: number;
   };
-  readonly modelLabel: string;
+  readonly modelLabel: ModelLabel;
   /** Present only for reasoning models. */
-  readonly thinkingLevel: string | undefined;
+  readonly thinkingLevel: ThinkingLevel | undefined;
   /** Present only when more than one provider is available. */
   readonly provider: string | undefined;
   readonly activeAgent: string | undefined;
@@ -200,7 +229,7 @@ interface FooterModel {
 
 interface FooterEnv {
   readonly home: string | undefined;
-  readonly thinkingLevel: () => string;
+  readonly thinkingLevel: () => ThinkingLevel;
   readonly stats: StatsVisibility;
   readonly usage: (entries: readonly SessionEntry[]) => UsageTotals;
 }
@@ -222,8 +251,8 @@ function collectFooterData(
       percent: contextUsage?.percent ?? undefined,
       window: contextUsage?.contextWindow ?? model?.contextWindow ?? 0,
     },
-    modelLabel: model?.name || model?.id || "no-model",
-    thinkingLevel: model?.reasoning ? env.thinkingLevel() || "off" : undefined,
+    modelLabel: formatModelLabel(model?.name || model?.id || "no-model"),
+    thinkingLevel: model?.reasoning ? env.thinkingLevel() : undefined,
     provider:
       model && footerData.getAvailableProviderCount() > 1
         ? model.provider
@@ -277,6 +306,7 @@ function formatStatus(key: string, text: string, theme: Theme): string {
 function layoutMainLine(
   model: FooterModel,
   contentWidth: number,
+  compact: boolean,
   theme: Theme,
 ): {
   line: string;
@@ -297,80 +327,89 @@ function layoutMainLine(
     slash > 0
       ? `${theme.fg("dim", cwd.slice(0, slash + 1))}${theme.fg("muted", lastName)}`
       : theme.fg("muted", cwd);
-  let prefix = "";
-  if (model.gitBranch) prefix += theme.fg("dim", ` (${model.gitBranch})`);
-  if (model.sessionName) prefix += theme.fg("dim", ` • ${model.sessionName}`);
+  const folder = theme.fg("muted", lastName);
+  const branch = model.gitBranch
+    ? theme.fg("dim", ` (${model.gitBranch})`)
+    : "";
+  const session = model.sessionName
+    ? theme.fg("dim", ` • ${model.sessionName}`)
+    : "";
   const cost = model.usage.cost;
   const costPart =
     cost > 0 ? ` ${theme.fg("dim", `${formatCost(cost)} •`)}` : "";
   const contextPart = ` ${contextColored}`;
-  // When horizontal space is tight, drop pieces in order: flatten cwd to its
-  // basename, then the session cost, then the active agent.
-  const leftFull = cwdSection + prefix + costPart + contextPart;
-  const leftFlat =
-    theme.fg("muted", lastName) + prefix + costPart + contextPart;
-  const leftFlatNoCost = theme.fg("muted", lastName) + prefix + contextPart;
+  const leftFull = cwdSection + branch + session + costPart + contextPart;
+  const leftFlat = folder + branch + session + costPart + contextPart;
+  const leftFlatNoCost = folder + branch + session + contextPart;
+  const leftNoBranch = folder + session + contextPart;
 
+  const separator = compact ? "• " : " • ";
+  const separatorWidth = visibleWidth(separator);
+  const dimSeparator = theme.fg("dim", separator);
   // Right: [active agent •] model • thinking
-  let rightCore = theme.fg("muted", model.modelLabel);
-  if (model.thinkingLevel !== undefined) {
-    const level = model.thinkingLevel;
-    const thinkingSuffix = level === "off" ? " • thinking off" : ` • ${level}`;
-    rightCore += theme.fg(THINKING_COLORS[level] ?? "dim", thinkingSuffix);
-  }
-  const agentPrefix = model.activeAgent
-    ? `${model.activeAgent}${theme.fg("dim", " • ")}`
+  const { text, nickname } = model.modelLabel;
+  const thinking =
+    model.thinkingLevel === undefined
+      ? undefined
+      : THINKING_DISPLAY[model.thinkingLevel];
+  const thinkingSuffix = thinking
+    ? theme.fg(thinking.color, `${separator}${thinking.label}`)
     : "";
+  const widthWithThinking = contentWidth - visibleWidth(thinkingSuffix);
+  // Keep the whole nickname before spending space on thinking or the version.
+  const suffix =
+    widthWithThinking > 1 &&
+    (!nickname || visibleWidth(nickname) <= widthWithThinking)
+      ? thinkingSuffix
+      : "";
+  const modelWidth = suffix ? widthWithThinking : contentWidth;
+  const label =
+    nickname && visibleWidth(text) > widthWithThinking ? nickname : text;
+  const rightCore =
+    truncateToWidth(theme.fg("muted", label), modelWidth, suffix ? "…" : "") +
+    suffix;
+  const agentPrefix =
+    !compact && model.activeAgent ? `${model.activeAgent}${dimSeparator}` : "";
   const priority = [];
   let priorityPrefix = "";
   let remaining = contentWidth - visibleWidth(rightCore);
   for (const [key, text] of model.priorityStatuses) {
     const label = sanitize(text);
     const width = visibleWidth(label);
-    if (!width || width + 3 > remaining) continue;
-    priority.push({ key, text, width });
-    priorityPrefix += label + theme.fg("dim", " • ");
-    remaining -= width + 3;
+    const cellWidth = width + separatorWidth;
+    if (!width || cellWidth > remaining) continue;
+    priority.push({ key, text, width, cellWidth });
+    priorityPrefix += label + dimSeparator;
+    remaining -= cellWidth;
   }
   const rightLean = `${priorityPrefix}${agentPrefix}${rightCore}`;
 
   const fits = (l: string, r: string) =>
-    visibleWidth(l) + 2 + visibleWidth(r) <= contentWidth;
+    visibleWidth(l) + (l ? 2 : 0) + visibleWidth(r) <= contentWidth;
   let usedLeft = leftFull;
   let usedRight = rightLean;
-  if (!fits(usedLeft, usedRight)) usedLeft = leftFlat;
-  if (!fits(usedLeft, usedRight)) usedLeft = leftFlatNoCost;
-  // Active-agent status is optional; the model is not.
-  if (!fits(usedLeft, usedRight)) usedRight = priorityPrefix + rightCore;
-
-  const leftWidth = visibleWidth(usedLeft);
-  const rightWidth = visibleWidth(usedRight);
-  let line: string;
-  if (leftWidth + 2 + rightWidth <= contentWidth) {
-    line =
-      usedLeft +
-      theme.fg("dim", " ".repeat(contentWidth - leftWidth - rightWidth)) +
-      usedRight;
+  if (compact) {
+    usedLeft = fits(folder, usedRight) ? folder : "";
   } else {
-    const availableForLeft = contentWidth - rightWidth - 2;
-    if (availableForLeft <= 0) {
-      line = truncateToWidth(usedRight, contentWidth, "");
-    } else {
-      const truncatedLeft = truncateToWidth(
+    if (!fits(usedLeft, usedRight)) usedLeft = leftFlat;
+    if (!fits(usedLeft, usedRight)) usedLeft = leftFlatNoCost;
+    if (!fits(usedLeft, usedRight)) usedRight = priorityPrefix + rightCore;
+    if (!fits(usedLeft, usedRight)) usedLeft = leftNoBranch;
+  }
+
+  let position = contentWidth - visibleWidth(usedRight);
+  const left = fits(usedLeft, usedRight)
+    ? usedLeft
+    : truncateToWidth(
         usedLeft,
-        availableForLeft,
+        Math.max(0, position - 2),
         theme.fg("dim", "..."),
       );
-      const padding = " ".repeat(
-        Math.max(0, contentWidth - visibleWidth(truncatedLeft) - rightWidth),
-      );
-      line = truncatedLeft + theme.fg("dim", padding) + usedRight;
-    }
-  }
-  let position = Math.max(0, visibleWidth(line) - rightWidth);
-  const spans = priority.map(({ key, text, width }) => {
+  const padding = " ".repeat(position - visibleWidth(left));
+  const line = left + theme.fg("dim", padding) + usedRight;
+  const spans = priority.map(({ key, text, width, cellWidth }) => {
     const start = position;
-    position += width + 3; // Include the separator " • ".
+    position += cellWidth;
     return { key, text, start, end: start + width };
   });
   return { line, spans };
@@ -409,7 +448,12 @@ function layoutFooter(
   // Below the inset threshold the decoration drops entirely, so the content
   // budget is the full width, matching padFooterLine.
   const contentWidth = width > EDGE_PAD * 2 ? width - EDGE_PAD * 2 : width;
-  const main = layoutMainLine(model, contentWidth, theme);
+  const main = layoutMainLine(
+    model,
+    contentWidth,
+    width <= COMPACT_WIDTH,
+    theme,
+  );
   const inset = width > EDGE_PAD * 2 ? EDGE_PAD : 0;
   const spans = main.spans.map((span) => ({
     ...span,

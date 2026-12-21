@@ -1,6 +1,6 @@
 # @pi-kaush/pi-footer-minimal
 
-A minimal [Pi](https://pi.dev) footer: cost and context sit on the first metadata line, and token stats appear on a second line you toggle on when you want them. Both metadata lines sit two columns in from the terminal edges.
+A [Pi](https://pi.dev) footer that shows project details when they fit and keeps your model and thinking level visible as the terminal narrows. Token stats stay hidden until you ask for them.
 
 ### Install
 
@@ -12,26 +12,40 @@ Restart Pi or run `/reload`.
 
 ## What it shows
 
-Footer metadata begins immediately below the active prompt border, without a blank separator row.
+The footer starts just below the prompt, with no blank row. It shows the project, branch, session name, cost, and context usage on the left when available. On the right, it shows priority badges, the active agent, and the model with its thinking level. Pi's native working indicator stays in the chat.
 
-Default (one metadata line):
+### As the terminal narrows
+
+Here’s the same footer at different widths, with an active `reviewer` agent and a `2 workers` priority badge. The widths are examples: longer labels can make a field disappear sooner.
+
+| Columns | Left side                                      | Right side                            | What changed                                         |
+| ------: | ---------------------------------------------- | ------------------------------------- | ---------------------------------------------------- |
+|     100 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • 6.2 sol • hi` | Everything fits                                      |
+|      74 | `project (main) $0.55 • 44.6%/262k`            | `2 workers • reviewer • 6.2 sol • hi` | Full path becomes the folder name                    |
+|      68 | `project (main) 44.6%/262k`                    | `2 workers • reviewer • 6.2 sol • hi` | Cost drops                                           |
+|      62 | `project (main) 44.6%/262k`                    | `2 workers • 6.2 sol • hi`            | Active agent drops                                   |
+|      54 | `project 44.6%/262k`                           | `2 workers • 6.2 sol • hi`            | Branch drops                                         |
+|      40 | `project`                                      | `2 workers• 6.2 sol• hi`              | Compact layout removes the space before each dot     |
+|      34 | —                                              | `2 workers• 6.2 sol• hi`              | Folder no longer fits beside the badge               |
+|      25 | `project`                                      | `6.2 sol• hi`                         | Badge no longer fits, so the folder fits again       |
+|      19 | —                                              | `6.2 sol• hi`                         | Only the model and thinking level fit                |
+|      14 | —                                              | `sol• hi`                             | Model version drops; nickname and thinking level fit |
+|      10 | —                                              | `sol`                                 | Thinking level drops to keep the whole nickname      |
+
+At 40 columns or fewer, the left side shows at most the folder name. Priority badges appear only when they fit beside the model and thinking level. At the smallest widths, the footer drops the thinking label rather than cutting it in half.
+
+`GPT-6.2 Sol` becomes `6.2 sol` when it fits and `sol` when it doesn't. Claude and Gemini already drop the version for recognized nicknames: `Claude Opus 5.5` shows as `opus`, and `Gemini 4 Neon` shows as `neon`. Thinking labels keep their colors: `off`, `min`, `low`, `med`, `hi`, `xhi`, and `max`. Context usage changes color at 60% and 80%.
+
+### More stats on demand
+
+Run `/footer-more-stats [on|off|toggle]` for a second row with cumulative token counts, cache hit rate, the provider when more than one is available, and extension statuses such as MCP. It's off by default:
 
 ```text
-  ~/dev/per/aikado (master) $0.55 • 44.6%/262k                     model • high
-```
-
-After `/footer-more-stats` (two metadata lines):
-
-```text
-  ~/dev/per/aikado (master) $0.55 • 44.6%/262k                     model • high
+  ~/dev/per/aikado (master) $0.55 • 44.6%/262k                    6.2 sol • hi
   ↑228k ↓72k ¢99.6% • (provider) • 🔌 2/3
 ```
 
-- **Line 1:** cwd `(branch)` [session], session cost, and context usage (colorized at 60%/80% thresholds). Model, active agent, and thinking level stay right-aligned. Working state stays with Pi's native indicator in the chat output — nothing is animated or hidden here.
-- **Line 2** (via `/footer-more-stats [on|off|toggle]`, off by default): cumulative input/output tokens, the gateway provider when multiple providers are available, a compact 🔌 MCP badge, and ordinary extension statuses.
-- **Rows below the footer:** Statuses whose keys begin with `below-footer:` render after the main metadata and optional stats, whether or not stats are enabled. Keys sort alphabetically, and each value is split on newlines; each row is inset and dimmed, with terminal controls stripped and long text clipped to the terminal width. The prefix is exported as `BELOW_FOOTER_PREFIX`.
-
-When the terminal is narrow, line 1 degrades in stages: the cwd flattens to its basename, then the session cost and optional active-agent status drop, with ellipsis truncation as a last resort. The right-aligned model never changes shape and remains the final visible cell.
+Statuses with a `below-footer:` key appear on their own dim rows whether or not stats are on. Keys sort alphabetically. The footer splits values on newlines, strips terminal controls, and clips long lines to the terminal width. The extension exports the prefix as `BELOW_FOOTER_PREFIX`.
 
 ## Why
 
