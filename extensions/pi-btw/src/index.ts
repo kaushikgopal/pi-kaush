@@ -442,9 +442,26 @@ async function switchToFork(
   }
 }
 
-function snapshotAt(sessionFile: string, leafId: string): SessionTarget {
-  const snapshot =
-    SessionManager.open(sessionFile).createBranchedSession(leafId);
+// Pi >= 1.8 stores snapshots in the default directory unless told otherwise.
+// getCustomSessionDir() is absent in older Pi, which kept the source folder.
+function customSessionDir(
+  sessionManager: ExtensionCommandContext["sessionManager"],
+): string | undefined {
+  const reader = sessionManager as {
+    getCustomSessionDir?: () => string | undefined;
+  };
+  return reader.getCustomSessionDir?.();
+}
+
+function snapshotAt(
+  sessionFile: string,
+  leafId: string,
+  sessionDir: string | undefined,
+): SessionTarget {
+  const snapshot = SessionManager.open(
+    sessionFile,
+    sessionDir,
+  ).createBranchedSession(leafId);
   if (!snapshot) {
     throw new Error("Pi did not create a persisted side-session snapshot.");
   }
@@ -485,7 +502,11 @@ function getHostedSessionTarget(
       return undefined;
     }
     try {
-      sessionTarget = snapshotAt(sessionFile, checkpointLeafId);
+      sessionTarget = snapshotAt(
+        sessionFile,
+        checkpointLeafId,
+        customSessionDir(ctx.sessionManager),
+      );
     } catch (error) {
       ctx.ui.notify(
         `Failed to snapshot the last completed response: ${errorMessage(error)}`,

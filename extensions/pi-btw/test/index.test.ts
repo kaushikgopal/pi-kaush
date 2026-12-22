@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   afterAll,
   afterEach,
@@ -68,6 +68,7 @@ function createHarness(
     persisted?: boolean;
     leafId?: string | null;
     cancelFork?: boolean;
+    customSessionDir?: string;
   } = {},
 ) {
   let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
@@ -96,6 +97,7 @@ function createHarness(
         options.persisted === false ? undefined : sessionFile,
       getLeafId: () =>
         options.leafId === undefined ? "current-leaf" : options.leafId,
+      getCustomSessionDir: () => options.customSessionDir,
     },
     async fork(leafId: string, forkOptions: any) {
       forks.push({ leafId, position: forkOptions.position });
@@ -496,6 +498,33 @@ describe("Rex", () => {
       expect(harness.notifications.at(-1)?.level).toBe("info");
     } finally {
       if (snapshotFile) rmSync(snapshotFile, { force: true });
+    }
+  });
+
+  test("writes the busy-parent snapshot into a custom session directory", async () => {
+    const customDir = mkdtempSync(join(tmpdir(), "pi-btw-custom-"));
+    let splitArgs: string[] = [];
+    const harness = createHarness(
+      async (_command, args) => {
+        splitArgs = args;
+        return {
+          code: 0,
+          stdout: JSON.stringify({ block_ids: ["rex-block"] }),
+          stderr: "",
+        };
+      },
+      { idle: false, customSessionDir: customDir },
+    );
+
+    try {
+      harness.startAgent();
+      await harness.btw("Independent side question");
+
+      const snapshotFile = splitArgs[splitArgs.indexOf("--session") + 1];
+      expect(snapshotFile).toBeDefined();
+      expect(dirname(snapshotFile!)).toBe(customDir);
+    } finally {
+      rmSync(customDir, { recursive: true, force: true });
     }
   });
 
