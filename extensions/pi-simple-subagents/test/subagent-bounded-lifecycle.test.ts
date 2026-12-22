@@ -188,6 +188,54 @@ describe("bounded process admission", () => {
           force: true,
         });
   });
+  test("records each streamed assistant turn once, even when lines arrive split", async () => {
+    const turn = (total: number) =>
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: "p",
+          model: "m",
+          content: [{ type: "text", text: "done" }],
+          usage: { input: 1, output: 1, totalTokens: 2, cost: { total } },
+        },
+      });
+    const lines = `${turn(0.5)}\n${turn(0.25)}\n`;
+    mocks.spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+      });
+      queueMicrotask(() => {
+        child.stdout.write(lines.slice(0, 40));
+        child.stdout.write(lines.slice(40));
+        child.stdout.end();
+        child.stderr.end();
+        child.emit("exit", 0, null);
+        child.emit("close", 0, null);
+      });
+      return child;
+    });
+    const { context } = makeRunContext(randomUUID());
+    const recorded: number[] = [];
+    const outcome = await runBoundedPlan(
+      {
+        ...context,
+        recordUsage: (record) => recorded.push(record.usage.cost.total),
+      },
+      { kind: "single", item: { agent: "bee", task: "finish" } },
+    );
+    expect(recorded).toEqual([0.5, 0.25]);
+    if (outcome.kind !== "completed") throw new Error(outcome.message);
+    for (const result of outcome.results)
+      if (result.transcriptPath)
+        rmSync(dirname(result.transcriptPath), {
+          recursive: true,
+          force: true,
+        });
+  });
+
   test("does not spawn after shutdown while it writes the prompt", async () => {
     let enterPromptWrite!: () => void;
     let releasePromptWrite!: () => void;

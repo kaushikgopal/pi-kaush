@@ -53,6 +53,7 @@ import {
   managedPaths,
   readChildStatus,
   readInbox,
+  appendUsageJournal,
   writeArchivedAssignment,
   writeJsonAtomic,
 } from "./_managed-store.ts";
@@ -60,6 +61,7 @@ import { errorText } from "./_parse.ts";
 import { isPidAlive } from "./_process-tree.ts";
 import { truncateUtf8Head } from "./_text.ts";
 import { addTurnUsage, emptyUsage } from "./_usage.ts";
+import { parseTurnUsageRecord } from "./_usage-record.ts";
 import {
   registerSubagentYield,
   SUBAGENT_YIELD_TOOL_NAME,
@@ -430,6 +432,9 @@ export class ManagedChildBridge {
       return;
     }
     if (parsed?.role !== "assistant") return;
+    // The parent records this turn in its own session; see `ManagedRuntime.recordUsage`.
+    const turn = parseTurnUsageRecord(parsed.raw);
+    if (turn) appendUsageJournal(this.paths.usageJournal, turn);
     addTurnUsage(this.status.usage, parsed.usage);
     if (parsed.model) this.status.model = parsed.model;
     if (running) {

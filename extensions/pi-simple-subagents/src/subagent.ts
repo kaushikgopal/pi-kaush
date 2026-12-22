@@ -26,6 +26,7 @@ import {
   type AgentToolUpdateCallback,
   type ExtensionAPI,
   type ExtensionContext,
+  type ExtensionUIDialogOptions,
   getAgentDir,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -105,6 +106,7 @@ import {
   type SubagentCommand,
 } from "./_subagent-command.ts";
 import { formatUsageCompact } from "./_usage.ts";
+import { type TurnUsageRecord, usageAppender } from "./_usage-record.ts";
 import { registerSubagentYield } from "./_yield.ts";
 import { registerBoundedModelFallback } from "./_model-fallback.ts";
 
@@ -297,6 +299,8 @@ interface ToolEnv {
   readonly resources: SessionResources;
   readonly loadProfiles: () => ModelProfilesConfig;
   readonly notifications: ManagedNotifications;
+  /** Absent on Pi versions without `appendUsage`. */
+  readonly recordUsage?: (turn: TurnUsageRecord) => void;
 }
 
 /** One tool invocation. */
@@ -395,6 +399,16 @@ async function loadDelegationModels(ctx: ExtensionContext) {
   };
 }
 
+/**
+ * Marks the dialog as a permission request for terminal program status. Pi
+ * 1.11 added `blockedKind`; older versions ignore the unknown option, and
+ * their types predate it.
+ */
+// SAFETY: widening to the older option type is sound because it only adds a field.
+const PERMISSION_DIALOG = {
+  blockedKind: "permission",
+} as ExtensionUIDialogOptions;
+
 /** Asks before running repo-controlled agents; resolves true when allowed. */
 async function approveProjectAgents(
   ctx: ExtensionContext,
@@ -417,6 +431,7 @@ async function approveProjectAgents(
   return ctx.ui.confirm(
     "Run project-local agents?",
     `Agents: ${names}\nSource: ${discovery.projectAgentsDir ?? "(unknown)"}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
+    PERMISSION_DIALOG,
   );
 }
 
@@ -523,6 +538,7 @@ async function runCommand(
       concurrency: resources.concurrency,
       processes: resources.processes,
       events: env.events,
+      ...(env.recordUsage ? { recordUsage: env.recordUsage } : {}),
       ...(call.signal ? { signal: call.signal } : {}),
     },
     plan,
@@ -953,15 +969,31 @@ export function registerSubagent(
     ),
   );
   // Registered after the session handlers above so the runtime exists before reports start.
-  const notifications = registerManagedNotifications(pi, async (ctx) =>
-    currentDelegationDepth() > 0
-      ? undefined
-      : resources.reportingRuntime(ctx.sessionManager.getSessionId()),
+  const appendUsage = usageAppender(pi);
+  const notifications = registerManagedNotifications(
+    pi,
+    async (ctx) =>
+      currentDelegationDepth() > 0
+        ? undefined
+        : resources.reportingRuntime(ctx.sessionManager.getSessionId()),
+    appendUsage ? { appendUsage } : {},
   );
 
   pi.registerTool(
     createSubagentTool(
-      { limits, resources, loadProfiles, notifications, events: pi.events },
+      {
+        limits,
+        resources,
+        loadProfiles,
+        notifications,
+        events: pi.events,
+        ...(appendUsage
+          ? {
+              recordUsage: (turn: TurnUsageRecord) =>
+                appendUsage({ kind: "subagent", ...turn }),
+            }
+          : {}),
+      },
       profiles,
     ),
   );

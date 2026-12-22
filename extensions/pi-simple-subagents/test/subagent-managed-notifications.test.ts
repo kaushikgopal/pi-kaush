@@ -17,6 +17,7 @@ import type {
   ManagedRuntime,
   ManagedWorkerView,
 } from "../src/_managed.ts";
+import type { TurnUsageRecord } from "../src/_usage-record.ts";
 import type { ManagedReportRef } from "../src/_managed-notifications.ts";
 
 type Handler = (event: any, ctx: ExtensionContext) => unknown;
@@ -203,6 +204,7 @@ function worker(handle: string): ManagedWorkerView {
 function setup(
   parent = new FakeParent(),
   options: Parameters<typeof registerManagedNotifications>[2] = {},
+  journal: TurnUsageRecord[] = [],
 ) {
   const results: ManagedResultView[] = [];
   const statusReports: ManagedReportRef[] = [];
@@ -210,6 +212,9 @@ function setup(
     listResults: vi.fn(() => [...results]),
     status: vi.fn((handle: string) => worker(handle)),
     takeStatusReports: vi.fn(() => statusReports.splice(0)),
+    recordUsage: vi.fn((record: (turn: TurnUsageRecord) => void) => {
+      for (const turn of journal.splice(0)) record(turn);
+    }),
   } as unknown as ManagedRuntime;
   const getRuntime = vi.fn(async (ctx: ExtensionContext) =>
     ctx.sessionManager.getSessionId() === parent.sessionId
@@ -231,6 +236,28 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("managed usage recording", () => {
+  test("appends each journaled worker turn to the parent session once", async () => {
+    const turn: TurnUsageRecord = {
+      provider: "p",
+      model: "m",
+      usage: {
+        input: 1,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 2,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 },
+      },
+    };
+    const appendUsage = vi.fn();
+    const { parent } = setup(new FakeParent(), { appendUsage }, [turn]);
+    parent.start();
+    await poll(3_000);
+    expect(appendUsage.mock.calls).toEqual([[{ kind: "subagent", ...turn }]]);
+  });
 });
 
 describe("managed result notifications", () => {

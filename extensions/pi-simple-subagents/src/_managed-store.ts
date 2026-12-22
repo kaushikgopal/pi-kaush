@@ -34,8 +34,9 @@ import {
   parseInboxMessage,
   parseManagedConfig,
 } from "./_managed-protocol.ts";
-import { errorText } from "./_parse.ts";
+import { errorText, finiteNumber, isPlainRecord } from "./_parse.ts";
 import { truncateUtf8Tail } from "./_text.ts";
+import { parseTurnUsageRecord, type TurnUsageRecord } from "./_usage-record.ts";
 
 // Re-exported so existing importers of the store keep working unchanged.
 export {
@@ -79,6 +80,10 @@ export interface ManagedPaths {
   readonly sessionDir: string;
   readonly systemPrompt: string;
   readonly stderr: string;
+  /** Child-written journal of per-turn model usage, one JSON line per turn. */
+  readonly usageJournal: string;
+  /** Parent-written count of journal lines already recorded in the parent session. */
+  readonly usageCursor: string;
 }
 
 export function managedPaths(dir: string): ManagedPaths {
@@ -91,6 +96,8 @@ export function managedPaths(dir: string): ManagedPaths {
     sessionDir: path.join(dir, "session"),
     systemPrompt: path.join(dir, "system-prompt.md"),
     stderr: path.join(dir, "stderr.log"),
+    usageJournal: path.join(dir, "usage.jsonl"),
+    usageCursor: path.join(dir, "usage-cursor.json"),
   };
 }
 
@@ -290,6 +297,66 @@ export function readChildStatusResult(
 
 export function readChildStatus(statusPath: string): ChildStatus | undefined {
   return okValue(readChildStatusResult(statusPath));
+}
+
+// ------------------------------------------------------------ usage journal
+
+/**
+ * Child-only. The journal outlives boots, so a resumed worker appends to the
+ * same file and the parent's cursor stays valid.
+ */
+export function appendUsageJournal(
+  filePath: string,
+  record: TurnUsageRecord,
+): void {
+  ensurePrivateDir(path.dirname(filePath));
+  fs.appendFileSync(filePath, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+}
+
+/**
+ * Usage records on complete journal lines after the first `fromLine`, each
+ * with the line count to store once it is recorded. A trailing partial line
+ * waits for its newline; a line that does not parse is skipped.
+ */
+export function readUsageJournal(
+  filePath: string,
+  fromLine: number,
+): {
+  readonly records: { turn: TurnUsageRecord; next: number }[];
+  readonly lines: number;
+} {
+  const text = readTextFile(filePath);
+  if (text === undefined) return { records: [], lines: fromLine };
+  const lines = text.split("\n").slice(0, -1);
+  const records = lines.flatMap((line, index) => {
+    if (index < fromLine) return [];
+    try {
+      const turn = parseTurnUsageRecord(JSON.parse(line) as unknown);
+      return turn ? [{ turn, next: index + 1 }] : [];
+    } catch {
+      return [];
+    }
+  });
+  return { records, lines: Math.max(lines.length, fromLine) };
+}
+
+export function readUsageCursor(filePath: string): number {
+  const read = readJsonFile(filePath);
+  return read.kind === "ok" && isPlainRecord(read.value)
+    ? (finiteNumber(read.value.lines) ?? 0)
+    : 0;
+}
+
+export function writeUsageCursor(filePath: string, lines: number): void {
+  writeJsonAtomic(filePath, { lines });
+}
+
+function readTextFile(filePath: string): string | undefined {
+  try {
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return undefined;
+  }
 }
 
 // --------------------------------------------------------------- archives

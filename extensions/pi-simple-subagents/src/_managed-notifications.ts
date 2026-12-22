@@ -38,6 +38,7 @@ import {
 } from "./_parse.ts";
 import { truncateUtf8WithMarker, utf8ByteLength } from "./_text.ts";
 import { formatUsageProse } from "./_usage.ts";
+import type { AppendUsage } from "./_usage-record.ts";
 
 /** Custom message carrying automatic managed-worker reports into the parent session. */
 export const MANAGED_RESULT_MESSAGE = "managed-subagent-result";
@@ -101,6 +102,8 @@ export interface ManagedNotifications {
 export interface ManagedNotificationOptions {
   /** Clock for retry deadlines; defaults to `Date.now`. */
   readonly now?: () => number;
+  /** Records worker turns in the parent session; absent on Pi versions without `appendUsage`. */
+  readonly appendUsage?: AppendUsage;
 }
 
 interface MutableLedger extends DeliveryLedger {
@@ -462,6 +465,10 @@ export function registerManagedNotifications(
     try {
       const runtime = await getRuntime(state.ctx);
       if (!runtime || current !== state) return;
+      if (options.appendUsage) {
+        const append = options.appendUsage;
+        runtime.recordUsage((turn) => append({ kind: "subagent", ...turn }));
+      }
       const activity: ParentActivity = state.ctx.isIdle() ? "idle" : "busy";
       if (state.inFlight && activity === "idle")
         // Quiet appends persist without an extension message_end, and an abort

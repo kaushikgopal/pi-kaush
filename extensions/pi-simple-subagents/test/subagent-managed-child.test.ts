@@ -18,6 +18,7 @@ import {
   managedPaths,
   readArchivedAssignment,
   readChildStatus,
+  readUsageJournal,
   writeArchivedAssignment,
   writeInboxMessage,
   writeJsonAtomic,
@@ -1260,5 +1261,33 @@ describe("managed child bridge timers and queued text", () => {
     expect(h.sent).toHaveLength(2);
     expect(h.sent[1]!.text).toContain(long);
     expect(assignmentOf(h, "a2")?.state).toBe("delivering");
+  });
+
+  test("journals each assistant turn once, including after a resumed boot", () => {
+    const turn = (total: number) => ({
+      role: "assistant",
+      provider: "p",
+      model: "m",
+      content: [{ type: "text", text: "ok" }],
+      usage: {
+        input: 3,
+        output: 2,
+        totalTokens: 5,
+        cost: { total },
+      },
+    });
+    const h = harness();
+    h.bridge.start(h.ctx);
+    h.bridge.onMessageEnd(turn(0.5));
+    h.bridge.onMessageEnd({ role: "toolResult", toolName: "read" });
+    h.bridge.onMessageEnd({ role: "assistant", content: "no usage" });
+    const resumed = harness({}, h.dir);
+    resumed.bridge.start(resumed.ctx);
+    resumed.bridge.onMessageEnd(turn(0.25));
+
+    const { records } = readUsageJournal(managedPaths(h.dir).usageJournal, 0);
+    expect(records.map((entry) => entry.turn.usage.cost.total)).toEqual([
+      0.5, 0.25,
+    ]);
   });
 });

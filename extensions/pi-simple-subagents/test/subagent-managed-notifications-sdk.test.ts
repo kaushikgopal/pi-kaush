@@ -304,6 +304,7 @@ async function createSmokeFixture(
     },
     list: () => [],
     takeStatusReports: () => [],
+    recordUsage: () => {},
     listResults: () => {
       listReads.increment();
       return results;

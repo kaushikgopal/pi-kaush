@@ -802,6 +802,42 @@ describe("managed runtime lifecycle", () => {
     expect(runtime.takeStatusReports()).toEqual([]);
   });
 
+  test("hands each journaled worker turn to the parent exactly once, retrying after a failure", async () => {
+    const { runtime, host, agentDir } = setup();
+    host.behavior = () => [{ kind: "hang" }];
+    const { handle } = await runtime.spawn(launch());
+    const paths = managedPaths(
+      path.join(managedParentDir(agentDir, "parent-session"), handle),
+    );
+    const line = (total: number) =>
+      `${JSON.stringify({
+        provider: "p",
+        model: "m",
+        usage: {
+          input: 1,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total },
+        },
+      })}\n`;
+    fs.writeFileSync(paths.usageJournal, line(1) + line(2));
+
+    const seen: number[] = [];
+    const failOnSecond = (turn: { usage: { cost: { total: number } } }) => {
+      seen.push(turn.usage.cost.total);
+      if (turn.usage.cost.total === 2) throw new Error("stale");
+    };
+    expect(() => runtime.recordUsage(failOnSecond)).toThrow("stale");
+    expect(() => runtime.recordUsage(failOnSecond)).toThrow("stale");
+    fs.appendFileSync(paths.usageJournal, line(3));
+    runtime.recordUsage((turn) => seen.push(turn.usage.cost.total));
+    runtime.recordUsage((turn) => seen.push(turn.usage.cost.total));
+
+    expect(seen).toEqual([1, 2, 2, 2, 3]);
+  });
+
   test("links the session file of a stopped worker to the parent session", async () => {
     const parentDir = fs.mkdtempSync(path.join(tmpdir(), "parent-link-"));
     const parentFile = path.join(parentDir, "parent.jsonl");

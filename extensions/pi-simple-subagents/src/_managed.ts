@@ -44,6 +44,7 @@ import {
   ManagedStartupError,
 } from "./_managed-host.ts";
 import { detectManagedHost } from "./_managed-host-detect.ts";
+import type { TurnUsageRecord } from "./_usage-record.ts";
 import { encodeManagedBootEnv } from "./_managed-protocol.ts";
 import {
   attemptSessionId,
@@ -80,6 +81,9 @@ import {
   managedParentDir,
   managedPaths,
   readArchivedAssignment,
+  readUsageCursor,
+  readUsageJournal,
+  writeUsageCursor,
   readChildStatus,
   readChildStatusResult,
   readInbox,
@@ -210,6 +214,12 @@ export interface ManagedRuntime {
   listResults(): ManagedResultView[];
   /** Due non-killing assignment status reports; drained once per runtime. */
   takeStatusReports(): ManagedReportRef[];
+  /**
+   * Hands each worker turn not yet recorded to `record`, oldest first, and
+   * advances past it only once `record` returns. A throw leaves that turn and
+   * later ones for the next call, so each turn is recorded once.
+   */
+  recordUsage(record: (turn: TurnUsageRecord) => void): void;
   status(handle: string): ManagedWorkerView;
   send(
     handle: string,
@@ -752,6 +762,20 @@ class ManagedRuntimeImpl implements ManagedRuntime {
 
   status(handle: string): ManagedWorkerView {
     return this.view(this.snapshot(this.ownedConfig(handle)));
+  }
+
+  recordUsage(record: (turn: TurnUsageRecord) => void): void {
+    for (const handle of listManagedHandles(this.parentDir)) {
+      if (!this.readOwned(handle)) continue;
+      const paths = managedPaths(this.dirOf(handle));
+      const from = readUsageCursor(paths.usageCursor);
+      const { records, lines } = readUsageJournal(paths.usageJournal, from);
+      for (const { turn, next } of records) {
+        record(turn);
+        writeUsageCursor(paths.usageCursor, next);
+      }
+      if (lines > from) writeUsageCursor(paths.usageCursor, lines);
+    }
   }
 
   takeStatusReports(): ManagedReportRef[] {

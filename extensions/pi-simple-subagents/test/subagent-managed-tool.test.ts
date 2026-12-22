@@ -572,6 +572,45 @@ describe("subagent managed integration", () => {
     await runtime.stop("mw-000002");
   });
 
+  test("project-agent trust confirmation is a permission dialog", async () => {
+    vi.stubEnv("PI_SUBAGENT_DEPTH", "0");
+    const { registerSubagent } = await import("../src/subagent.ts");
+    const h = makeHarness();
+    registerSubagent(h.pi as any, h.extensionDir, {
+      managedRuntimeFactory: h.managedRuntimeFactory,
+      processRegistryFactory: h.processRegistryFactory,
+    });
+    const project = mkdtempSync(join(tmpdir(), "pi-simple-subagents-project-"));
+    roots.push(project);
+    mkdirSync(join(project, ".pi", "agents"), { recursive: true });
+    writeFileSync(
+      join(project, ".pi", "agents", "local.md"),
+      "---\nname: local\ndescription: Repo agent.\n---\nYou work here.\n",
+    );
+    const confirm = vi.fn(async () => false);
+    const ctx = {
+      ...h.context,
+      cwd: project,
+      hasUI: true,
+      ui: { ...h.context.ui, confirm },
+    };
+
+    const result = await h.tool.execute(
+      "trust-call",
+      { agent: "local", task: "Read it", agentScope: "project" },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    expect(confirm).toHaveBeenCalledWith(
+      "Run project-local agents?",
+      expect.stringContaining("Agents: local"),
+      { blockedKind: "permission" },
+    );
+    expect(result.content[0].text).toContain("Canceled");
+  });
+
   test("routes managed actions before model resolution and shares fresh session gates across reloads", async () => {
     vi.stubEnv("PI_SUBAGENT_DEPTH", "0");
     const { registerSubagent } = await import("../src/subagent.ts");

@@ -47,6 +47,7 @@ import {
   errorText,
   finiteNumber,
   isPlainRecord,
+  isStaleContextError,
   oneOf,
   stringValue,
 } from "./_parse.ts";
@@ -82,6 +83,7 @@ import {
   formatUsageCompact,
   type UsageStats,
 } from "./_usage.ts";
+import { parseTurnUsageRecord, type TurnUsageRecord } from "./_usage-record.ts";
 import {
   applySubagentYield,
   includeSubagentYieldTool,
@@ -410,6 +412,8 @@ export interface RunContext {
   readonly concurrency: SessionConcurrencyGate;
   readonly processes: SubagentProcessRegistry;
   readonly events?: Pick<EventBus, "emit">;
+  /** Receives each assistant turn a child finishes, once, so the parent session can record it. */
+  readonly recordUsage?: (turn: TurnUsageRecord) => void;
   readonly signal?: AbortSignal;
 }
 
@@ -513,6 +517,19 @@ export function applyChildEvent(
   return true;
 }
 
+/** A parent that cannot record usage (stale context) must not break the child's run. */
+function recordTurnUsage(ctx: RunContext, turn: TurnUsageRecord): void {
+  try {
+    ctx.recordUsage?.(turn);
+  } catch (error) {
+    if (!isStaleContextError(error))
+      console.error(
+        "[pi-simple-subagents] could not record child usage:",
+        error,
+      );
+  }
+}
+
 type Termination = "abort" | "shutdown" | SubagentTimeoutReason;
 
 interface ChildProcessSpec {
@@ -586,7 +603,12 @@ function streamChild(
     watchdog = createSubagentExecutionWatchdog(spec.limits, requestTermination);
 
     const processLine = (line: string) => {
-      if (applyChildEvent(result, parseChildEventLine(line))) emitUpdate();
+      const event = parseChildEventLine(line);
+      if (event._tag === "messageEnd" && event.message.role === "assistant") {
+        const turn = parseTurnUsageRecord(event.message.raw);
+        if (turn) recordTurnUsage(ctx, turn);
+      }
+      if (applyChildEvent(result, event)) emitUpdate();
     };
 
     proc.stdout.setEncoding("utf8");

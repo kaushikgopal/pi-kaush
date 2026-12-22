@@ -54,6 +54,7 @@ const expected = [
   "src/_subagent-command.ts",
   "src/_text.ts",
   "src/_transcript.ts",
+  "src/_usage-record.ts",
   "src/_usage.ts",
   "src/_yield.ts",
   "src/index.ts",
