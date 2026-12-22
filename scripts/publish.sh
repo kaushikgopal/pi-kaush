@@ -114,7 +114,36 @@ gh release create "$TAG" \
   --notes "Release $PKG_NAME@$NEW_VERSION" \
   --latest
 
-echo ""
-echo "Done. Release $TAG created."
-echo "GitHub Actions will publish $PKG_NAME@$NEW_VERSION to npm via OIDC."
-echo "Watch: gh run watch"
+echo "Waiting for the publish workflow for $TAG..."
+RUN_ID=""
+for attempt in {1..60}; do
+  if ! RUN_ID=$(gh run list --workflow publish.yml --event release --branch "$TAG" --json databaseId --jq '.[0].databaseId // empty'); then
+    echo "Error: could not find publish workflow runs for $TAG." >&2
+    exit 1
+  fi
+  [ -n "$RUN_ID" ] && break
+  if [ "$attempt" -lt 60 ]; then sleep 10; fi
+done
+
+if [ -z "$RUN_ID" ]; then
+  echo "Error: timed out waiting for the publish workflow for $TAG. The release was created; check GitHub Actions." >&2
+  exit 1
+fi
+
+echo "Watching publish workflow run $RUN_ID for $TAG..."
+if ! gh run watch "$RUN_ID" --exit-status; then
+  echo "Error: publish workflow run $RUN_ID for $TAG failed or could not be watched. Check GitHub Actions." >&2
+  exit 1
+fi
+
+echo "Verifying $PKG_NAME@$NEW_VERSION on npm..."
+for attempt in {1..6}; do
+  if npm view "$PKG_NAME@$NEW_VERSION" version --prefer-online; then
+    echo "Done. Release $TAG published and verified on npm as $PKG_NAME@$NEW_VERSION."
+    exit 0
+  fi
+  if [ "$attempt" -lt 6 ]; then sleep 10; fi
+done
+
+echo "Error: timed out verifying $PKG_NAME@$NEW_VERSION on npm after the publish workflow succeeded. Check the registry." >&2
+exit 1

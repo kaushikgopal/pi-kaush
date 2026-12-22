@@ -16,7 +16,12 @@ const fs=require('node:fs');const path=require('node:path');
 const command=path.basename(process.argv[1]);const args=process.argv.slice(2);
 fs.appendFileSync(process.env.EVENT_LOG,JSON.stringify({command,args})+'\\n');
 if(command==='git' && args[0]==='status' && process.env.TEST_DIRTY==='true')process.stdout.write(' M unrelated.txt\\n');
-if(command==='npm' && args[0]==='view'){
+if(command==='gh' && args[0]==='run' && args[1]==='list' && process.env.TEST_NO_RUN!=='true')console.log('4242');
+if(command==='gh' && args[0]==='run' && args[1]==='watch' && process.env.TEST_WATCH_FAIL==='true')process.exit(1);
+if(command==='npm' && args[0]==='view' && args.includes('--prefer-online')){
+ if(process.env.TEST_VERIFY_FAIL==='true'){process.stderr.write('not found');process.exit(1);}
+ console.log('0.1.1');
+}else if(command==='npm' && args[0]==='view'){
  if(process.env.TEST_CORE_PUBLISHED!=='true'){process.stderr.write('core is not published');process.exit(1);}
  console.log(JSON.stringify('0.1.0'));
 }
@@ -33,7 +38,7 @@ async function fixture() {
   roots.push(root);
   const bin = join(root, "bin");
   await mkdir(bin);
-  for (const command of ["git", "gh", "npm", "jq"])
+  for (const command of ["git", "gh", "npm", "jq", "sleep"])
     await writeFile(join(bin, command), program, { mode: 0o700 });
   for (const [directory, name, version] of [
     ["packages/firefox-agent-core", "firefox-agent-core", "0.1.0"],
@@ -105,7 +110,10 @@ describe("release script", () => {
         )?.args,
       ).toContain(`${name}-v0.1.1`);
       const views = calls.filter(
-        (call) => call.command === "npm" && call.args[0] === "view",
+        (call) =>
+          call.command === "npm" &&
+          call.args[0] === "view" &&
+          !call.args.includes("--prefer-online"),
       );
       expect(views).toEqual(
         name === "pi-firefox"
@@ -150,6 +158,75 @@ describe("release script", () => {
     },
     15000,
   );
+  test("waits for the release workflow, then verifies the registry once", async () => {
+    const f = await fixture();
+    const out = execFileSync("bash", [script, "pi-btw"], {
+      cwd: f.root,
+      env: { ...f.env, TEST_CORE_PUBLISHED: "true" },
+      stdio: "pipe",
+    }).toString();
+    const calls = (await f.calls()).filter((c) => c.command !== "jq");
+    const names = calls.map((c) => `${c.command} ${c.args.join(" ")}`);
+    const release = names.findIndex((n) => n.startsWith("gh release create"));
+    const list = names.indexOf(
+      "gh run list --workflow publish.yml --event release --branch pi-btw-v0.1.1 --json databaseId --jq .[0].databaseId // empty",
+    );
+    const watch = names.indexOf("gh run watch 4242 --exit-status");
+    const verify = names.indexOf(
+      "npm view @pi-kaush/pi-btw@0.1.1 version --prefer-online",
+    );
+    expect(release).toBeGreaterThan(-1);
+    expect(list).toBeGreaterThan(release);
+    expect(watch).toBeGreaterThan(list);
+    expect(verify).toBeGreaterThan(watch);
+    expect(names.filter((n) => n.includes("--prefer-online"))).toHaveLength(1);
+    expect(out).toContain(
+      "Release pi-btw-v0.1.1 published and verified on npm as @pi-kaush/pi-btw@0.1.1.",
+    );
+  });
+  test("fails when the publish workflow never appears", async () => {
+    const f = await fixture();
+    expect(() =>
+      execFileSync("bash", [script, "pi-btw"], {
+        cwd: f.root,
+        env: { ...f.env, TEST_CORE_PUBLISHED: "true", TEST_NO_RUN: "true" },
+        stdio: "pipe",
+      }),
+    ).toThrow(/timed out waiting for the publish workflow/);
+    const calls = await f.calls();
+    expect(calls.filter((c) => c.args[1] === "list")).toHaveLength(60);
+    expect(calls.some((c) => c.args[1] === "watch")).toBe(false);
+  }, 60000);
+  test("fails without registry check when the workflow fails", async () => {
+    const f = await fixture();
+    expect(() =>
+      execFileSync("bash", [script, "pi-btw"], {
+        cwd: f.root,
+        env: { ...f.env, TEST_CORE_PUBLISHED: "true", TEST_WATCH_FAIL: "true" },
+        stdio: "pipe",
+      }),
+    ).toThrow(/failed or could not be watched/);
+    expect(
+      (await f.calls()).some((c) => c.args.includes("--prefer-online")),
+    ).toBe(false);
+  });
+  test("fails after six registry tries when the version never appears", async () => {
+    const f = await fixture();
+    expect(() =>
+      execFileSync("bash", [script, "pi-btw"], {
+        cwd: f.root,
+        env: {
+          ...f.env,
+          TEST_CORE_PUBLISHED: "true",
+          TEST_VERIFY_FAIL: "true",
+        },
+        stdio: "pipe",
+      }),
+    ).toThrow(/timed out verifying @pi-kaush\/pi-btw@0.1.1/);
+    expect(
+      (await f.calls()).filter((c) => c.args.includes("--prefer-online")),
+    ).toHaveLength(6);
+  });
   test("blocks adapter release before any version change when core is unpublished", async () => {
     const f = await fixture();
     expect(() =>
