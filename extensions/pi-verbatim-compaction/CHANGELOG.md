@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Share decision-based selection with `/btwc`. Limit classifier input to eligible conversation excerpts, reject uncertain deletions and index retained text for later checkpoints.
 - Prefer a constrained deletion-plan tool for strict-tool-capable OpenAI Responses models, retain strict text compatibility elsewhere, and recover only complete ranges inside recognized wrappers.
 - Add bounded response-shape diagnostics and parse-mode metadata without persisting planner or transcript content.
 - Enforce host-side response bounds and an 80% heuristic planner-context quality gate before parsing.

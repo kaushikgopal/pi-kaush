@@ -22,12 +22,12 @@ VERSION="${2:-}"
 
 if [ -z "$PACKAGE" ]; then
   echo "Usage: make publish PACKAGE=<package-name> [VERSION=<x.y.z>]" >&2
-  echo "Known packages: firefox-agent-core, pi-firefox, pi-agent-mode, pi-better-read-edit, pi-browser, pi-btw, pi-content-layout, pi-double-paste, pi-footer-minimal, pi-inline-identifier, pi-intercom-hotkey, pi-model-profiles, pi-response-style, pi-simple-subagents, pi-tool-call-markers, pi-verbatim-compaction, pi-welcome-screen" >&2
+  echo "Known packages: decision-compaction, firefox-agent-core, pi-firefox, pi-agent-mode, pi-better-read-edit, pi-browser, pi-btw, pi-content-layout, pi-double-paste, pi-footer-minimal, pi-inline-identifier, pi-intercom-hotkey, pi-model-profiles, pi-response-style, pi-simple-subagents, pi-tool-call-markers, pi-verbatim-compaction, pi-welcome-screen" >&2
   exit 1
 fi
 
 case "$PACKAGE" in
-  firefox-agent-core) DIR="packages/firefox-agent-core" ;;
+  firefox-agent-core|decision-compaction) DIR="packages/$PACKAGE" ;;
   *) DIR="extensions/$PACKAGE" ;;
 esac
 PKG_FILE="$DIR/package.json"
@@ -65,6 +65,15 @@ if [ "$PACKAGE" = "pi-firefox" ]; then
   fi
 fi
 
+# Consumers require a compatible published decision-compaction package.
+if [ "$PACKAGE" = "pi-btw" ] || [ "$PACKAGE" = "pi-verbatim-compaction" ]; then
+  COMPACTION_RANGE=$(jq -r '.dependencies["@pi-kaush/decision-compaction"]' "$PKG_FILE")
+  if ! npm view "@pi-kaush/decision-compaction@$COMPACTION_RANGE" version --json; then
+    echo "Error: publish decision-compaction for $COMPACTION_RANGE before $PACKAGE." >&2
+    exit 1
+  fi
+fi
+
 # --- Resolve version --------------------------------------------------------
 
 PKG_NAME=$(jq -r '.name' "$PKG_FILE")
@@ -89,6 +98,7 @@ echo "Publishing $PKG_NAME: $CURRENT -> $NEW_VERSION"
 tmp=$(mktemp)
 jq --arg v "$NEW_VERSION" '.version = $v' "$PKG_FILE" >"$tmp" && mv "$tmp" "$PKG_FILE"
 
+npm run build --workspace @pi-kaush/decision-compaction
 npm run check
 
 TAG="$PACKAGE-v$NEW_VERSION"

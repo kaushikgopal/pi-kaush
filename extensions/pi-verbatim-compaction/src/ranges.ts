@@ -297,6 +297,7 @@ export function applyCompaction(
   const protectedLines: number[] = [];
   const markerLines: number[] = [];
   const structureLines: number[] = [];
+  const decisionLines: number[] = [];
   let deletedLines = 0;
   let deletedTokens = 0;
   let retainedTokens = 0;
@@ -310,6 +311,7 @@ export function applyCompaction(
         protectedLines,
         markerLines,
         structureLines,
+        decisionLines,
       );
       cursor += 1;
     }
@@ -336,6 +338,7 @@ export function applyCompaction(
       protectedLines,
       markerLines,
       structureLines,
+      decisionLines,
     );
     cursor += 1;
   }
@@ -352,6 +355,7 @@ export function applyCompaction(
       protectedLines,
       markerLines,
       structureLines,
+      decisionLines,
     },
   };
 }
@@ -370,11 +374,13 @@ function keepLine(
   protectedLines: number[],
   markerLines: number[],
   structureLines: number[],
+  decisionLines: number[],
 ): number {
   output.push(line.text);
   if (line.protected) protectedLines.push(output.length);
   if (line.kind === "marker") markerLines.push(output.length);
   if (line.kind === "structure") structureLines.push(output.length);
+  if (line.decisionRole && !line.protected) decisionLines.push(output.length);
   return line.estimatedTokens;
 }
 

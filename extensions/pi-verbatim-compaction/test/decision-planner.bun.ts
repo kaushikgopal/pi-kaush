@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { applyCompaction } from "../src/ranges.ts";
 import type { ClassifierApi, ClassifierModel } from "@earendil-works/pi-ai";
 import {
   buildCandidateSpans,
-  buildDecisionContext,
-  rankSpansByDecision,
   runDecisionPlanner,
 } from "../src/decision-planner.ts";
 import { runPlanner } from "../src/planner.ts";
+import { buildTranscript } from "../src/transcript.ts";
 import type { PlannerSettings, Transcript } from "../src/types.ts";
 
 function makeTranscript(
@@ -23,6 +23,7 @@ function makeTranscript(
       text: isProtected ? `[protected ${id}]` : `content line ${id}`,
       kind: isProtected ? ("structure" as const) : ("content" as const),
       protected: isProtected,
+      decisionRole: "user" as const,
       estimatedTokens: tokensPerLine,
     };
   });
@@ -76,29 +77,86 @@ describe("buildCandidateSpans", () => {
   });
 });
 
-describe("buildDecisionContext and rankSpansByDecision", () => {
-  test("produces plain flattened JSON state and ranks safest/highest-confidence/oldest first", () => {
-    const transcript = makeTranscript(10, [1, 5, 10]);
-    const spans = buildCandidateSpans(transcript, 2, 100);
-    const context = buildDecisionContext(
-      {
-        transcript,
-        objective: "Fix cache bug",
-        targetRetainedTokens: 100,
-      },
-      spans,
-    );
-    expect(typeof context.state.transcript).toBe("string");
-    expect(Object.keys(context.questions)).toHaveLength(spans.length);
-
-    const ranked = rankSpansByDecision(spans, {
-      s_0: { type: "score", score: 1.0, confidence: 0.9 },
-      s_1: { type: "score", score: 2.5, confidence: 0.7 },
-      s_2: { type: "score", score: 2.5, confidence: 0.9 },
-      s_3: { type: "score", score: 2.5, confidence: 0.9 },
-    });
-    expect(ranked).toEqual([spans[2]!, spans[3]!, spans[1]!, spans[0]!]);
+test("only visible, unprotected conversation text reaches the decision model", async () => {
+  const transcript = buildTranscript(
+    {
+      previousSummary: "old raw transcript",
+      messagesToSummarize: [
+        {
+          role: "user",
+          content: "keep cache\n<keepContext>private</keepContext>",
+          timestamp: 1,
+        },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "private reasoning" },
+            {
+              type: "toolCall",
+              arguments: { value: "private arguments" },
+              id: "id",
+              name: "read",
+            },
+            { type: "text", text: "use LRU" },
+          ],
+          timestamp: 2,
+        } as never,
+        {
+          role: "toolResult",
+          toolName: "read",
+          toolCallId: "id",
+          content: [{ type: "text", text: "private output" }],
+          timestamp: 3,
+          isError: false,
+        },
+      ],
+      turnPrefixMessages: [],
+    },
+    { protectedContext: true },
+  );
+  let request: unknown;
+  const result = await runDecisionPlanner(
+    CLASSIFIER,
+    { transcript, objective: "cache", targetRetainedTokens: 10 },
+    SETTINGS,
+    {
+      modelRegistry: {
+        classify: async (_model: unknown, context: unknown) => {
+          request = context;
+          return {
+            stopReason: "stop",
+            answers: {
+              line_0: { type: "score", score: 0, confidence: 1 },
+              line_1: { type: "score", score: 3, confidence: 1 },
+            },
+          };
+        },
+      } as never,
+    },
+    new AbortController().signal,
+  );
+  expect(request).toMatchObject({
+    state: {
+      request: "cache",
+      lines: { line_0: "user: keep cache", line_1: "assistant: use LRU" },
+    },
   });
+  expect(JSON.stringify(request)).not.toMatch(/private|old raw transcript/);
+  expect(
+    result.ranges.map((range) => transcript.lines[range.start - 1]?.text),
+  ).toEqual(["use LRU"]);
+  const first = applyCompaction(transcript, result.ranges);
+  const next = buildTranscript(
+    {
+      previousSummary: first.text,
+      messagesToSummarize: [],
+      turnPrefixMessages: [],
+    },
+    { previousSummaryProvenance: first.provenance },
+  );
+  expect(
+    buildCandidateSpans(next).map((span) => next.lines[span.start - 1]?.text),
+  ).toEqual(["keep cache"]);
 });
 
 describe("runPlanner classifier dispatch", () => {
@@ -142,7 +200,7 @@ describe("runPlanner classifier dispatch", () => {
             provider: CLASSIFIER.provider,
             model: CLASSIFIER.id,
             answers: {
-              s_0: { type: "score", score: 2.8, confidence: 0.95 },
+              line_0: { type: "score", score: 2.8, confidence: 0.95 },
             },
             usage,
             stopReason: "stop",

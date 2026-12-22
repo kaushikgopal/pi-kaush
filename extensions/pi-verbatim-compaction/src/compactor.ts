@@ -174,6 +174,7 @@ export function createCompactionFromPlan(
     protectedSummaryLines: applied.provenance.protectedLines,
     markerSummaryLines: applied.provenance.markerLines,
     structureSummaryLines: applied.provenance.structureLines,
+    decisionSummaryLines: applied.provenance.decisionLines,
   };
 
   return {
@@ -224,6 +225,9 @@ export function findSummaryProvenance(
       protectedLines: details.protectedSummaryLines,
       markerLines: details.markerSummaryLines,
       structureLines: details.structureSummaryLines,
+      ...(isLineNumberArray(details.decisionSummaryLines, lineCount)
+        ? { decisionLines: details.decisionSummaryLines }
+        : {}),
     };
   }
   return undefined;

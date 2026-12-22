@@ -36,6 +36,9 @@
       "./index.ts"
     ]
   },
+  "dependencies": {
+    "@pi-kaush/decision-compaction": "^0.1.0"
+  },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": ">=1.0.0",
     "@earendil-works/pi-ai": ">=1.0.0",

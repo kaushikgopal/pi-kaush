@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `/btwc` for fresh sessions with relevant excerpts selected by direct Gemini Decisions or local word matching.
 - Propagate the current Intercom scope to Herdr and Rex side sessions. Herdr receives a trimmed value, including empty for the default pool; Rex clears inherited scope when the parent is unscoped.
 - Add Rex side sessions to `/btw` after Herdr and before the fork fallback, including snapshots while the parent is responding.
 - Allow Herdr `/btw` commands to start while the parent is responding by snapshotting the last completed conversation point.

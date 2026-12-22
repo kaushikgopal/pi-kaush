@@ -14,6 +14,7 @@ export interface TranscriptLine {
   text: string;
   kind: LineKind;
   protected: boolean;
+  decisionRole?: "user" | "assistant" | "summary";
   estimatedTokens: number;
 }
 
@@ -74,6 +75,7 @@ export interface SummaryProvenance {
   protectedLines: number[];
   markerLines: number[];
   structureLines: number[];
+  decisionLines?: number[];
 }
 
 export interface AppliedCompaction {
@@ -150,6 +152,7 @@ export interface VerbatimCompactionDetails {
   protectedSummaryLines: number[];
   markerSummaryLines: number[];
   structureSummaryLines: number[];
+  decisionSummaryLines?: number[];
 }
 
 export interface PlannerInput {
