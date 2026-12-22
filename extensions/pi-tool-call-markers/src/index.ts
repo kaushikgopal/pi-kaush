@@ -1154,12 +1154,9 @@ function collapsedAnchor(
 }
 
 function resourcePath(path: string, cwd: string): string {
-  const localPath = path.startsWith("@") ? path.slice(1) : path;
   return resolve(
     cwd,
-    localPath.startsWith("~/")
-      ? `${homedir()}/${localPath.slice(2)}`
-      : localPath,
+    path.startsWith("~/") ? `${homedir()}/${path.slice(2)}` : path,
   );
 }
 
@@ -1168,13 +1165,11 @@ function readMarker(
   state: PresentationPatchState,
 ): NestedCall["marker"] {
   if (typeof path !== "string" || !path || path.endsWith("…")) return;
-  const localPath = path.startsWith("@") ? path.slice(1) : path;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(localPath)) return;
-  if (/(?:^|[/\\])(?:AGENTS|CLAUDE)\.md$/.test(localPath))
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(path)) return;
+  if (/(?:^|[/\\])(?:AGENTS|CLAUDE)\.md$/.test(path))
     return { glyph: "⛣", group: "instructions" };
-  if (/(?:^|[/\\])SKILL\.md$/.test(localPath))
-    return { glyph: "§", group: "skill" };
-  const label = skillFileLabel(localPath);
+  if (/(?:^|[/\\])SKILL\.md$/.test(path)) return { glyph: "§", group: "skill" };
+  const label = skillFileLabel(path);
   if (label) return { glyph: "§", group: "skill-ref", label };
   if (state.promptPaths.has(resourcePath(path, state.cwd)))
     return { glyph: "≡", group: "prompt" };

@@ -231,6 +231,7 @@ function install(): void {
     registerCommand() {},
     getCommands: () => [
       { source: "prompt", sourceInfo: { path: "templates/review.md" } },
+      { source: "prompt", sourceInfo: { path: "@literal/prompt.md" } },
     ],
     on(event: string, handler: (event: unknown, ctx: unknown) => void) {
       if (event === "session_start") sessionHandlers.push(handler);
@@ -398,6 +399,22 @@ describe("tool-call-markers grouping", () => {
     expect(renderPlain(chat)).toContain("▏⛣ AGENTS.md");
   });
 
+  test("classifies standalone reads using the literal leading @", () => {
+    const chat = new MockContainer();
+    for (const path of [
+      "@AGENTS.md",
+      "@skills/a/ref.md",
+      "@templates/review.md",
+    ]) {
+      const row = succeeded("read", path);
+      row.args = { path };
+      chat.addChild(row);
+    }
+    expect(renderPlain(chat)).toContain("▏● @AGENTS.md");
+    expect(renderPlain(chat)).toContain("▏● @skills/a/ref.md");
+    expect(renderPlain(chat)).toContain("▏● @templates/review.md");
+  });
+
   test("codemode headers report running calls and failures", () => {
     const chat = new MockContainer();
     chat.addChild(
@@ -481,6 +498,13 @@ describe("tool-call-markers grouping", () => {
     ["read", '{"path":"a/SKILL.md"}', "§ a/SKILL.md"],
     ["read", '{"path":"skills/a/references/x.md"}', "§ a › references/x.md"],
     ["read", '{"path":"templates/review.md"}', "≡ templates/review.md"],
+    ["read", '{"path":"@AGENTS.md"}', "● @AGENTS.md"],
+    ["read", '{"path":"@SKILL.md"}', "● @SKILL.md"],
+    ["read", '{"path":"@skills/a/ref.md"}', "● @skills/a/ref.md"],
+    ["read", '{"path":"@templates/review.md"}', "● @templates/review.md"],
+    ["read", '{"path":"@literal/prompt.md"}', "≡ @literal/prompt.md"],
+    ["read", '{"path":"literal/prompt.md"}', "● literal/prompt.md"],
+    ["read", '{"path":"@folder/AGENTS.md"}', "⛣ @folder/AGENTS.md"],
     ["ffgrep", '{"pattern":"codemode","path":"src/"}', '○ ffgrep "codemode"'],
     ["fffind", '{"pattern":"cfg"}', '○ fffind "cfg"'],
     ["web_search", '{"query":"pi codemode"}', "↗ web_search pi codemode"],
