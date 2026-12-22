@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,10 @@ import { splitRangesAroundProtected } from "../src/ranges.ts";
 import { buildTranscript } from "../src/transcript.ts";
 
 const temporaryDirectories: string[] = [];
+// The extension reads settings through getAgentDir(); keep the user's real
+// agent settings out of this test.
+const isolatedAgentDir = mkdtempSync(join(tmpdir(), "pi-verbatim-agent-"));
+const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 for (const [name, value] of Object.entries({
   PI_VERBATIM_COMPACTION_ENABLED: "true",
@@ -22,9 +27,17 @@ for (const [name, value] of Object.entries({
   PI_VERBATIM_COMPACTION_MINIMUM_TOKENS: "0",
   PI_VERBATIM_COMPACTION_MINIMUM_REDUCTION_TOKENS: "1",
   PI_VERBATIM_COMPACTION_SPECULATION_ENABLED: "false",
+  PI_VERBATIM_COMPACTION_PLANNER_MODEL: "current",
+  PI_CODING_AGENT_DIR: isolatedAgentDir,
 })) {
   process.env[name] = value;
 }
+
+afterAll(() => {
+  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  rmSync(isolatedAgentDir, { recursive: true, force: true });
+});
 
 afterEach(async () => {
   await Promise.all(
