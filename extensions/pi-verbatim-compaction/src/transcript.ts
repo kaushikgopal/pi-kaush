@@ -80,6 +80,7 @@ class TranscriptBuilder {
     const protectedLines = new Set(valid ? provenance.protectedLines : []);
     const markerLines = new Set(valid ? provenance.markerLines : []);
     const structureLines = new Set(valid ? provenance.structureLines : []);
+    const decisionLines = new Set(valid ? provenance.decisionLines : []);
     for (const [index, line] of text.split("\n").entries()) {
       const lineNumber = index + 1;
       const marker =
@@ -94,6 +95,7 @@ class TranscriptBuilder {
               ? "structure"
               : "content",
           protectedLines.has(lineNumber),
+          decisionLines.has(lineNumber) ? "summary" : undefined,
         );
       } else {
         this.#push(escapeReservedLine(line), "content", false);
@@ -105,6 +107,7 @@ class TranscriptBuilder {
     text: string,
     options: {
       trustedKeepContext: boolean;
+      decisionRole?: TranscriptLine["decisionRole"];
       keepState?: KeepContextState;
     },
   ): void {
@@ -127,7 +130,12 @@ class TranscriptBuilder {
         }
       }
 
-      this.#push(escapeReservedLine(line), "content", protectedLine);
+      this.#push(
+        escapeReservedLine(line),
+        "content",
+        protectedLine,
+        options.decisionRole,
+      );
     }
   }
 
@@ -190,7 +198,11 @@ class TranscriptBuilder {
     metadata: Record<string, unknown> = {},
   ): void {
     this.structure(openRecord("message", { role, ...metadata }));
-    this.#content(content, trustedKeepContext);
+    this.#content(
+      content,
+      trustedKeepContext,
+      role === "user" ? "user" : undefined,
+    );
     this.structure("[/verbatim:message]");
   }
 
@@ -209,7 +221,7 @@ class TranscriptBuilder {
     const content = Array.isArray(message.content) ? message.content : [];
     for (const part of content as AssistantPart[]) {
       if (part.type === "text") {
-        this.#field("text", part.text, false);
+        this.#field("text", part.text, false, undefined, "assistant");
       } else if (part.type === "thinking") {
         this.structure(
           openRecord("field", {
@@ -315,10 +327,20 @@ class TranscriptBuilder {
     this.structure("[/verbatim:message]");
   }
 
-  #content(content: unknown, trustedKeepContext: boolean): void {
+  #content(
+    content: unknown,
+    trustedKeepContext: boolean,
+    decisionRole?: TranscriptLine["decisionRole"],
+  ): void {
     const keepState: KeepContextState = { depth: 0 };
     if (typeof content === "string") {
-      this.#field("content", content, trustedKeepContext, keepState);
+      this.#field(
+        "content",
+        content,
+        trustedKeepContext,
+        keepState,
+        decisionRole,
+      );
       return;
     }
     if (!Array.isArray(content)) {
@@ -327,7 +349,13 @@ class TranscriptBuilder {
 
     for (const part of content as ContentPart[]) {
       if (part.type === "text") {
-        this.#field("text", part.text, trustedKeepContext, keepState);
+        this.#field(
+          "text",
+          part.text,
+          trustedKeepContext,
+          keepState,
+          decisionRole,
+        );
       } else if (part.type === "image") {
         this.#image(part);
       } else {
@@ -341,10 +369,12 @@ class TranscriptBuilder {
     value: string,
     trustedKeepContext: boolean,
     keepState?: KeepContextState,
+    decisionRole?: TranscriptLine["decisionRole"],
   ): void {
     this.structure(openRecord("field", { name }));
     this.text(value, {
       trustedKeepContext,
+      decisionRole,
       ...(keepState === undefined ? {} : { keepState }),
     });
     this.structure("[/verbatim:field]");
@@ -360,12 +390,18 @@ class TranscriptBuilder {
     );
   }
 
-  #push(text: string, kind: LineKind, protectedLine: boolean): void {
+  #push(
+    text: string,
+    kind: LineKind,
+    protectedLine: boolean,
+    decisionRole?: TranscriptLine["decisionRole"],
+  ): void {
     this.#lines.push({
       id: this.#lines.length + 1,
       text,
       kind,
       protected: protectedLine,
+      ...(decisionRole ? { decisionRole } : {}),
       estimatedTokens: estimateLineTokens(text),
     });
   }

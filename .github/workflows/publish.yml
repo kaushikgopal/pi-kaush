@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   publish:
-    if: startsWith(github.event.release.tag_name, 'pi-activity-v') || startsWith(github.event.release.tag_name, 'firefox-agent-core-v') || startsWith(github.event.release.tag_name, 'pi-firefox-v') || startsWith(github.event.release.tag_name, 'pi-agent-mode-v') || startsWith(github.event.release.tag_name, 'pi-better-read-edit-v') || startsWith(github.event.release.tag_name, 'pi-btw-v') || startsWith(github.event.release.tag_name, 'pi-content-layout-v') || startsWith(github.event.release.tag_name, 'pi-double-paste-v') || startsWith(github.event.release.tag_name, 'pi-footer-minimal-v') || startsWith(github.event.release.tag_name, 'pi-gemini-decisions-v') || startsWith(github.event.release.tag_name, 'pi-inline-identifier-v') || startsWith(github.event.release.tag_name, 'pi-inline-skill-identifier-v') || startsWith(github.event.release.tag_name, 'pi-intercom-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-reload-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-response-style-v') || startsWith(github.event.release.tag_name, 'pi-simple-subagents-v') || startsWith(github.event.release.tag_name, 'pi-tool-call-markers-v') || startsWith(github.event.release.tag_name, 'pi-verbatim-compaction-v') || startsWith(github.event.release.tag_name, 'pi-model-profiles-v') || startsWith(github.event.release.tag_name, 'pi-welcome-screen-v') || startsWith(github.event.release.tag_name, 'pi-working-indicator-v') || startsWith(github.event.release.tag_name, 'pi-inline-agent-identifier-v')
+    if: startsWith(github.event.release.tag_name, 'decision-compaction-v') || startsWith(github.event.release.tag_name, 'pi-activity-v') || startsWith(github.event.release.tag_name, 'firefox-agent-core-v') || startsWith(github.event.release.tag_name, 'pi-firefox-v') || startsWith(github.event.release.tag_name, 'pi-agent-mode-v') || startsWith(github.event.release.tag_name, 'pi-better-read-edit-v') || startsWith(github.event.release.tag_name, 'pi-btw-v') || startsWith(github.event.release.tag_name, 'pi-content-layout-v') || startsWith(github.event.release.tag_name, 'pi-double-paste-v') || startsWith(github.event.release.tag_name, 'pi-footer-minimal-v') || startsWith(github.event.release.tag_name, 'pi-gemini-decisions-v') || startsWith(github.event.release.tag_name, 'pi-inline-identifier-v') || startsWith(github.event.release.tag_name, 'pi-inline-skill-identifier-v') || startsWith(github.event.release.tag_name, 'pi-intercom-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-reload-hotkey-v') || startsWith(github.event.release.tag_name, 'pi-response-style-v') || startsWith(github.event.release.tag_name, 'pi-simple-subagents-v') || startsWith(github.event.release.tag_name, 'pi-tool-call-markers-v') || startsWith(github.event.release.tag_name, 'pi-verbatim-compaction-v') || startsWith(github.event.release.tag_name, 'pi-model-profiles-v') || startsWith(github.event.release.tag_name, 'pi-welcome-screen-v') || startsWith(github.event.release.tag_name, 'pi-working-indicator-v') || startsWith(github.event.release.tag_name, 'pi-inline-agent-identifier-v')
     runs-on: ubuntu-latest
     environment: npm
     steps:
@@ -24,6 +24,7 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: npm ci --ignore-scripts
+      - run: npm run build --workspace @pi-kaush/decision-compaction
       - run: npm run check
       - name: Resolve release package
         id: package
@@ -31,6 +32,11 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           case "$RELEASE_TAG" in
+            decision-compaction-v*)
+              workspace="@pi-kaush/decision-compaction"
+              directory="packages/decision-compaction"
+              prefix="decision-compaction-v"
+              ;;
             firefox-agent-core-v*)
               workspace="@pi-kaush/firefox-agent-core"
               directory="packages/firefox-agent-core"
@@ -160,4 +166,12 @@ jobs:
         run: |
           core_range="$(node -p "require('./extensions/pi-firefox/package.json').dependencies['@pi-kaush/firefox-agent-core']")"
           npm view "@pi-kaush/firefox-agent-core@$core_range" version --json
+      - name: Verify published decision compaction
+        if: steps.package.outputs.workspace == '@pi-kaush/pi-btw' || steps.package.outputs.workspace == '@pi-kaush/pi-verbatim-compaction'
+        env:
+          WORKSPACE: ${{ steps.package.outputs.workspace }}
+        run: |
+          directory="extensions/${WORKSPACE#@pi-kaush/}"
+          compaction_range="$(node -p "require('./$directory/package.json').dependencies['@pi-kaush/decision-compaction']")"
+          npm view "@pi-kaush/decision-compaction@$compaction_range" version --json
       - run: npm publish --workspace "${{ steps.package.outputs.workspace }}" --access public --provenance

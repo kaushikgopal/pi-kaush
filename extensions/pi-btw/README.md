@@ -1,10 +1,10 @@
 # @pi-kaush/pi-btw
 
-Ask a question in a fork of the current Pi conversation with `/btw`.
+Use `/btw` to fork the current conversation or `/btwc` to start fresh with relevant excerpts.
 
 The extension opens a side session in this order: Herdr, Rex, then Pi's fork fallback. Herdr and Rex open a parallel Pi session in a right-hand pane or block. Without either host, Pi switches to the fork in the current terminal; the original remains saved and can be reopened with Pi's built-in `/resume` command.
 
-The extension has no background service, model call, transcript import, merge protocol, or terminal-specific fallback. It does not depend on pi-intercom; it only passes the current Intercom scope to hosted sessions.
+Neither command runs a background service. Both pass the current Intercom scope to hosted sessions without requiring pi-intercom.
 
 ### Install
 
@@ -17,6 +17,7 @@ Restart Pi or run `/reload`.
 ## Local development
 
 ```fish
+npm run build --workspace @pi-kaush/decision-compaction
 pi -e ./extensions/pi-btw/src/index.ts
 ```
 
@@ -25,12 +26,23 @@ pi -e ./extensions/pi-btw/src/index.ts
 ```text
 /btw investigate the failing integration test
 /btw --ro --model openai-codex/gpt-6-luna check why the cache missed
+/btwc Why did we abandon the original cache design?
 ```
 
 Optional leading flags (hosted Herdr/Rex sessions only; use `--` to end flag parsing):
 
 - `--ro` / `--read-only`: launches Pi with `--exclude-tools edit,write,bash,subagent`.
 - `--model <spec>` (or `--model=<spec>`): launches Pi with `--model <spec>`.
+
+### Start fresh with `/btwc`
+
+`/btwc` uses the same hosts and flags as `/btw`, but never forks or resumes the parent. It sends the new question with selected quotes as the first prompt. Without a host, it switches to a new session. Use `/resume` to return.
+
+If `@pi-kaush/pi-gemini-decisions` is loaded, `/btwc` sends the question and up to 256 excerpts (96 KiB of quoted text) to Google for one relevance check. This may incur charges. It uses `google-decisions/gemini-decision-2`, never OpenRouter. `--model` selects the answering model only.
+
+Pi installs `@pi-kaush/decision-compaction` automatically. For verbatim checkpoints, `/btwc` uses only indexed conversation lines. It skips older checkpoints without that index.
+
+Candidates come from the active branch’s visible user and assistant text and existing summaries, not tool calls, tool results, images or thinking. For large histories, matching words and recency determine which lines fit. If Gemini is unavailable or takes longer than three seconds, Pi matches words locally. The child receives up to 6,000 bytes of quoted excerpts in conversation order, or just the question if nothing matches. Hosted prompts including excerpts can appear in process arguments.
 
 ### Inside Herdr
 
@@ -63,7 +75,7 @@ Use Pi's built-in `/resume` picker to switch back to the original or move among 
 - A Herdr pane or Rex block is retained after startup failure so its terminal can be inspected.
 - Herdr receives the current trimmed scope through `herdr pane split --env`, including an empty value for the default pool. Rex receives the parent scope in the child environment or clears it when unscoped. The Rex CLI inherits Pi's process environment; a new Rex block uses the Rex server's login-shell environment. The extension explicitly sets selected Pi settings and the intercom pool, not credential variables.
 
-## Design
+## How `/btw` forks
 
 The Herdr and Rex paths use Pi's public session APIs:
 

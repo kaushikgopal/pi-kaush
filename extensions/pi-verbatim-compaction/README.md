@@ -14,7 +14,7 @@ Restart Pi or run `/reload`.
 
 ## Requirements
 
-Requires Pi `>=0.84.3 <0.85` and Node.js `>=22.19.0`.
+Requires Pi `>=1.0.0` and Node.js `>=22.19.0`.
 
 Inspect the active configuration with:
 
@@ -143,7 +143,13 @@ Recovered plans proceed only when the remaining valid ranges still satisfy every
 
 With the package defaults, it aims to keep about **50% of the compactable old region**, never fewer than 8,000 estimated tokens, and only compacts when it can save at least 2,048 estimated tokens.
 
-The current active Pi model is the planner by default. A dedicated `provider/model` can be selected in trusted global settings. Because the planner receives the complete compactable transcript, choosing another model may send that transcript to another provider.
+The active Pi chat model plans deletions by default. A dedicated chat planner receives the complete compactable transcript, so selecting one may send that transcript to another provider.
+
+### Decision models
+
+To use the direct Gemini classifier, install `@pi-kaush/pi-gemini-decisions` and set `verbatimCompaction.planner.model` to `google-decisions/gemini-decision-2` in global settings. Other Pi classifiers that support rubric scores also work. Pi installs the `@pi-kaush/decision-compaction` library automatically.
+
+The classifier receives the objective, custom instructions and unprotected user and assistant excerpts, including eligible lines from indexed checkpoints. It does not receive raw tool calls, tool results or thinking as candidates. Use only a provider approved for that conversation. A deletion needs a safety score of at least 2 out of 3 and confidence of at least 0.7. If eligible deletions cannot reach the retention target, Pi falls back to native summarization. This can happen when tool output dominates the history.
 
 ## Is there a final summary?
 
@@ -366,6 +372,7 @@ Running this package alongside observational-memory compaction, VCC, or another 
 
 ```fish
 npm install
+npm run build --workspace @pi-kaush/decision-compaction
 cd extensions/pi-verbatim-compaction
 npm run package:check
 npm run bench

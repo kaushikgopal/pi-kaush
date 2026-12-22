@@ -14,8 +14,9 @@
     "check": "npm run format:check && npm run typecheck && npm test && npm run package:check --workspaces --if-present",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "npm run build --workspace @pi-kaush/firefox-agent-core && vitest run",
-    "typecheck": "npm run build --workspace @pi-kaush/firefox-agent-core && tsc --noEmit"
+    "build:libs": "npm run build --workspace @pi-kaush/firefox-agent-core --workspace @pi-kaush/decision-compaction",
+    "test": "npm run build:libs && vitest run",
+    "typecheck": "npm run build:libs && tsc --noEmit"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.0.0",

@@ -25,7 +25,7 @@ if(command==='jq'){
  if(args[0]==='--arg'){value.version=args[2];console.log(JSON.stringify(value,null,2));}
  else if(args[1]==='.name')console.log(value.name);
  else if(args[1]==='.version')console.log(value.version);
- else console.log(value.dependencies['@pi-kaush/firefox-agent-core']);
+ else console.log(value.dependencies[args[1].includes('decision-compaction') ? '@pi-kaush/decision-compaction' : '@pi-kaush/firefox-agent-core']);
 }
 `;
 async function fixture() {
@@ -37,8 +37,10 @@ async function fixture() {
     await writeFile(join(bin, command), program, { mode: 0o700 });
   for (const [directory, name, version] of [
     ["packages/firefox-agent-core", "firefox-agent-core", "0.1.0"],
+    ["packages/decision-compaction", "decision-compaction", "0.1.0"],
     ["extensions/pi-firefox", "pi-firefox", "0.1.0"],
     ["extensions/pi-btw", "pi-btw", "0.1.0"],
+    ["extensions/pi-verbatim-compaction", "pi-verbatim-compaction", "0.1.0"],
   ]) {
     await mkdir(join(root, directory!), { recursive: true });
     await writeFile(
@@ -48,7 +50,9 @@ async function fixture() {
         version,
         ...(name === "pi-firefox"
           ? { dependencies: { "@pi-kaush/firefox-agent-core": "^0.1.0" } }
-          : {}),
+          : name === "pi-btw" || name === "pi-verbatim-compaction"
+            ? { dependencies: { "@pi-kaush/decision-compaction": "^0.1.0" } }
+            : {}),
       }),
     );
   }
@@ -72,8 +76,10 @@ const script = resolve("scripts/publish.sh");
 describe("release script", () => {
   test.each([
     ["firefox-agent-core", "packages/firefox-agent-core"],
+    ["decision-compaction", "packages/decision-compaction"],
     ["pi-firefox", "extensions/pi-firefox"],
     ["pi-btw", "extensions/pi-btw"],
+    ["pi-verbatim-compaction", "extensions/pi-verbatim-compaction"],
   ])(
     "resolves %s without changing the existing extension path",
     async (name, directory) => {
@@ -114,7 +120,32 @@ describe("release script", () => {
                 ],
               },
             ]
-          : [],
+          : name === "pi-btw" || name === "pi-verbatim-compaction"
+            ? [
+                {
+                  command: "npm",
+                  args: [
+                    "view",
+                    "@pi-kaush/decision-compaction@^0.1.0",
+                    "version",
+                    "--json",
+                  ],
+                },
+              ]
+            : [],
+      );
+      expect(
+        calls.findIndex(
+          (call) =>
+            call.command === "npm" &&
+            call.args.join(" ") ===
+              "run build --workspace @pi-kaush/decision-compaction",
+        ),
+      ).toBeLessThan(
+        calls.findIndex(
+          (call) =>
+            call.command === "npm" && call.args.join(" ") === "run check",
+        ),
       );
     },
     15000,
@@ -151,6 +182,46 @@ describe("release script", () => {
       calls.some((call) => call.command === "npm" && call.args[0] === "run"),
     ).toBe(false);
   });
+  test.each(["pi-btw", "pi-verbatim-compaction"])(
+    "blocks %s when decision compaction is unpublished",
+    async (name) => {
+      const f = await fixture();
+      expect(() =>
+        execFileSync("bash", [script, name], {
+          cwd: f.root,
+          env: f.env,
+          stdio: "pipe",
+        }),
+      ).toThrow();
+      expect(
+        JSON.parse(
+          await readFile(
+            join(f.root, `extensions/${name}/package.json`),
+            "utf8",
+          ),
+        ).version,
+      ).toBe("0.1.0");
+      const calls = await f.calls();
+      expect(calls).toContainEqual({
+        command: "npm",
+        args: [
+          "view",
+          "@pi-kaush/decision-compaction@^0.1.0",
+          "version",
+          "--json",
+        ],
+      });
+      expect(
+        calls.some(
+          (call) =>
+            (call.command === "git" &&
+              ["add", "commit", "push"].includes(call.args[0]!)) ||
+            (call.command === "gh" && call.args[0] === "release") ||
+            (call.command === "npm" && call.args[0] === "run"),
+        ),
+      ).toBe(false);
+    },
+  );
   test("rejects a dirty tree before registry access or release effects", async () => {
     const f = await fixture();
     expect(() =>
@@ -212,6 +283,8 @@ describe("release workflow", () => {
     expect(condition).toBeDefined();
     for (const tag of [
       "firefox-agent-core-v0.1.0",
+      "decision-compaction-v0.1.0",
+      "pi-verbatim-compaction-v0.1.0",
       "pi-firefox-v0.1.0",
       "pi-btw-v0.1.0",
       "unrelated-v0.1.0",
@@ -225,8 +298,10 @@ describe("release workflow", () => {
   });
   test.each([
     ["firefox-agent-core", "@pi-kaush/firefox-agent-core"],
+    ["decision-compaction", "@pi-kaush/decision-compaction"],
     ["pi-firefox", "@pi-kaush/pi-firefox"],
     ["pi-btw", "@pi-kaush/pi-btw"],
+    ["pi-verbatim-compaction", "@pi-kaush/pi-verbatim-compaction"],
   ])(
     "resolves the %s tag and checks its package version",
     async (name, workspace) => {
@@ -278,4 +353,67 @@ describe("release workflow", () => {
       })),
     );
   });
+  test("builds decision compaction before repository checks and publish", () => {
+    const build = workflow.indexOf(
+      "      - run: npm run build --workspace @pi-kaush/decision-compaction",
+    );
+    expect(build).toBeGreaterThan(
+      workflow.indexOf("      - run: npm ci --ignore-scripts"),
+    );
+    expect(build).toBeLessThan(workflow.indexOf("      - run: npm run check"));
+    expect(build).toBeLessThan(workflow.indexOf("      - run: npm publish"));
+  });
+  test("limits the decision compaction prerequisite to its consumers", () => {
+    const step = workflow.split(
+      "      - name: Verify published decision compaction\n",
+    )[1];
+    const condition = /^        if: (.+)$/m.exec(step ?? "")?.[1];
+    expect(condition).toBeDefined();
+    for (const workspace of [
+      "@pi-kaush/decision-compaction",
+      "@pi-kaush/pi-btw",
+      "@pi-kaush/pi-verbatim-compaction",
+      "@pi-kaush/pi-firefox",
+    ]) {
+      expect(
+        vm.runInNewContext(condition!, {
+          steps: { package: { outputs: { workspace } } },
+        }),
+      ).toBe(
+        workspace === "@pi-kaush/pi-btw" ||
+          workspace === "@pi-kaush/pi-verbatim-compaction",
+      );
+    }
+  });
+  test.each(["pi-btw", "pi-verbatim-compaction"])(
+    "checks the declared decision compaction range for %s",
+    async (name) => {
+      const f = await fixture();
+      const commands = runStep("Verify published decision compaction");
+      const env = { ...f.env, WORKSPACE: `@pi-kaush/${name}` };
+      expect(() =>
+        execFileSync("bash", ["-euc", commands], {
+          cwd: f.root,
+          env,
+          stdio: "pipe",
+        }),
+      ).toThrow();
+      execFileSync("bash", ["-euc", commands], {
+        cwd: f.root,
+        env: { ...env, TEST_CORE_PUBLISHED: "true" },
+        stdio: "pipe",
+      });
+      expect(await f.calls()).toEqual(
+        Array.from({ length: 2 }, () => ({
+          command: "npm",
+          args: [
+            "view",
+            "@pi-kaush/decision-compaction@^0.1.0",
+            "version",
+            "--json",
+          ],
+        })),
+      );
+    },
+  );
 });

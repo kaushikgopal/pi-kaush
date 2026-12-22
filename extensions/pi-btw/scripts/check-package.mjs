@@ -15,6 +15,7 @@ const expected = [
   "LICENSE",
   "README.md",
   "package.json",
+  "src/compact.ts",
   "src/index.ts",
 ].sort();
 

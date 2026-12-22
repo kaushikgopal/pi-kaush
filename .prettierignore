@@ -13,5 +13,6 @@ extensions/pi-better-read-edit/bench/published/*/
 # Agent working docs (not held to prose formatting rules)
 .agents/
 
-# Generated Firefox core output
+# Generated library output
+packages/decision-compaction/dist/
 packages/firefox-agent-core/dist/

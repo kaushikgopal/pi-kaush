@@ -8,6 +8,7 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
+import { compactPrompt } from "./compact.ts";
 
 const HERDR_TIMEOUT_MS = 15_000;
 const HERDR_BUSY_RETRIES = 30;
@@ -198,7 +199,7 @@ async function launchRex(
   pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
   host: { bin: string; session: string; block: string },
-  sessionTarget: SessionTarget,
+  sessionTarget: SessionTarget | undefined,
   prompt: string,
   options: BtwOptions,
 ): Promise<LaunchResult> {
@@ -211,8 +212,7 @@ async function launchRex(
     ...Object.entries(forwardEnv).map(([key, value]) => `${key}=${value}`),
     invocation.command,
     ...invocation.args,
-    sessionTarget.flag,
-    sessionTarget.path,
+    ...(sessionTarget ? [sessionTarget.flag, sessionTarget.path] : []),
     ...piLaunchOptions(options),
   ];
 
@@ -300,7 +300,7 @@ async function launchRex(
 async function launchHerdr(
   pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
-  sessionTarget: SessionTarget,
+  sessionTarget: SessionTarget | undefined,
   prompt: string,
   options: BtwOptions,
 ): Promise<LaunchResult> {
@@ -364,8 +364,7 @@ async function launchHerdr(
     "--timeout",
     "10000",
     "--",
-    sessionTarget.flag,
-    sessionTarget.path,
+    ...(sessionTarget ? [sessionTarget.flag, sessionTarget.path] : []),
     ...piLaunchOptions(options),
   ];
 
@@ -503,10 +502,11 @@ async function runBtw(
   ctx: ExtensionCommandContext,
   args: string,
   activeRunBaseLeafId: string | null | undefined,
+  command: "btw" | "btwc",
 ): Promise<void> {
   const parsed = parseBtwArgs(args);
   if (!parsed.ok) {
-    ctx.ui.notify(parsed.error, "warning");
+    ctx.ui.notify(parsed.error.replace("/btw", `/${command}`), "warning");
     return;
   }
   const { prompt, readOnly, model } = parsed;
@@ -516,18 +516,43 @@ async function runBtw(
   };
 
   if (ctx.mode !== "tui") {
-    ctx.ui.notify("/btw requires an interactive Pi session.", "warning");
+    ctx.ui.notify(`/${command} requires an interactive Pi session.`, "warning");
     return;
   }
   const rex = process.env.HERDR_ENV === "1" ? undefined : rexSession();
-  if (process.env.HERDR_ENV === "1" || rex) {
-    const sessionTarget = getHostedSessionTarget(ctx, activeRunBaseLeafId);
-    if (!sessionTarget) return;
+  const hosted = process.env.HERDR_ENV === "1" || rex;
+  const compact = command === "btwc";
+  if (!hosted && (readOnly || model !== undefined)) {
+    ctx.ui.notify(
+      compact
+        ? "--read-only and --model require Herdr or Rex."
+        : "--read-only and --model require Herdr or Rex and are not applied to an in-place fork.",
+      "warning",
+    );
+    return;
+  }
+  if (!hosted && !ctx.isIdle()) {
+    ctx.ui.notify(
+      `Wait for the current response to finish before using /${command} without Herdr or Rex.`,
+      "warning",
+    );
+    return;
+  }
+  if (!hosted && !compact) return switchToFork(ctx, prompt);
+  const leaf = ctx.isIdle()
+    ? ctx.sessionManager.getLeafId()
+    : (activeRunBaseLeafId ?? null);
+  const question = compact ? await compactPrompt(ctx, leaf, prompt) : prompt;
+  if (hosted) {
+    const sessionTarget = compact
+      ? undefined
+      : getHostedSessionTarget(ctx, activeRunBaseLeafId);
+    if (!compact && !sessionTarget) return;
 
     const hostName = rex ? "Rex" : "Herdr";
     const result = rex
-      ? await launchRex(pi, ctx, rex, sessionTarget, prompt, options)
-      : await launchHerdr(pi, ctx, sessionTarget, prompt, options);
+      ? await launchRex(pi, ctx, rex, sessionTarget, question, options)
+      : await launchHerdr(pi, ctx, sessionTarget, question, options);
     if (!result.ok) {
       ctx.ui.notify(`Failed to open side session: ${result.reason}`, "error");
       return;
@@ -540,21 +565,20 @@ async function runBtw(
     return;
   }
 
-  if (readOnly || model !== undefined) {
-    ctx.ui.notify(
-      "--read-only and --model require Herdr or Rex and are not applied to an in-place fork.",
-      "warning",
-    );
+  if (!ctx.isIdle() || ctx.sessionManager.getLeafId() !== leaf) {
+    ctx.ui.notify("The conversation changed. Run /btwc again.", "warning");
     return;
   }
-  if (!ctx.isIdle()) {
-    ctx.ui.notify(
-      "Wait for the current response to finish before using /btw without Herdr or Rex.",
-      "warning",
-    );
-    return;
-  }
-  await switchToFork(ctx, prompt);
+  const result = await ctx.newSession({
+    withSession: async (child) => {
+      child.ui.notify(
+        "Opened a fresh session. Use /resume to return to the original.",
+        "info",
+      );
+      await child.sendUserMessage(question);
+    },
+  });
+  if (result.cancelled) ctx.ui.notify("New session cancelled.", "warning");
 }
 
 export default function piBtw(pi: ExtensionAPI) {
@@ -570,6 +594,11 @@ export default function piBtw(pi: ExtensionAPI) {
   pi.registerCommand("btw", {
     description:
       "Ask a question in a fork of the current Pi session (supports --ro/--read-only and --model <spec> in Herdr/Rex).",
-    handler: (args, ctx) => runBtw(pi, ctx, args, activeRunBaseLeafId),
+    handler: (args, ctx) => runBtw(pi, ctx, args, activeRunBaseLeafId, "btw"),
+  });
+  pi.registerCommand("btwc", {
+    description:
+      "Ask in a fresh session using relevant excerpts (direct Gemini Decisions if available, otherwise local matching).",
+    handler: (args, ctx) => runBtw(pi, ctx, args, activeRunBaseLeafId, "btwc"),
   });
 }

@@ -35,6 +35,9 @@
       "./src/index.ts"
     ]
   },
+  "dependencies": {
+    "@pi-kaush/decision-compaction": "^0.1.0"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=0.80.6"
   },

@@ -80,7 +80,7 @@ function createHarness(
   const pi = {
     registerCommand(name: string, definition: any) {
       commands.push(name);
-      handler = definition.handler;
+      if (name === "btw") handler = definition.handler;
     },
     on(name: string, eventHandler: (event: any, ctx: any) => void) {
       eventHandlers[name] = eventHandler;
@@ -203,9 +203,9 @@ afterEach(() => {
 afterAll(() => rmSync(sessionFile, { force: true }));
 
 describe("command boundary", () => {
-  test("registers only /btw", () => {
+  test("registers both side-session commands", () => {
     const harness = createHarness(async () => success());
-    expect(harness.commands).toEqual(["btw"]);
+    expect(harness.commands).toEqual(["btw", "btwc"]);
   });
 
   test("requires a question", async () => {
