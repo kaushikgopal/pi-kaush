@@ -1442,6 +1442,69 @@ describe("tool-call-markers with Pi's real renderer", () => {
     expect(rows.map(isExpanded)).toEqual([false, true, false]);
   });
 
+  test("publishes a click layout Pi 1.11 routes via childLines.entries", () => {
+    const chat = new Container();
+    const rows = ["npm test", "npm run lint", "npm run build"].map((label) => {
+      const row = createBashRow(label);
+      chat.addChild(row);
+      settle(row, `${label} ok`);
+      return row;
+    });
+    const lines = chat.render(60);
+    // Pi 1.11's Container.handleMouse routes through dispatchMouseToChildLines,
+    // which reads `layout.entries[index]` instead of Pi 1.10's `layout.parts`.
+    const layout = (
+      chat as unknown as {
+        childLines: {
+          width: number;
+          children: unknown[];
+          entries: Array<
+            | { kind: "lines"; lines: string[] }
+            | { kind: "nested"; childLines: { height: number } }
+          >;
+          height?: number;
+          joinLines?: () => string[];
+        };
+      }
+    ).childLines;
+    expect(layout.width).toBe(60);
+    // Keep `height` unset so Pi 1.11's ScrollableViewport does not treat this
+    // plain object as a full ChildLines instance with anchorAt/rowOf methods.
+    expect(layout.height).toBeUndefined();
+    expect(layout.joinLines?.()).toEqual(lines);
+    const dispatch = (y: number) => {
+      let top = 0;
+      for (let index = 0; index < layout.children.length; index++) {
+        const entry = layout.entries[index]!;
+        const height =
+          entry.kind === "lines" ? entry.lines.length : entry.childLines.height;
+        if (y >= top && y < top + height) {
+          (
+            layout.children[index] as { handleMouse(event: unknown): unknown }
+          ).handleMouse({
+            type: "click",
+            button: "left",
+            x: 5,
+            y: y - top,
+            screenX: 5,
+            screenY: y,
+            width: 60,
+            height,
+            shift: false,
+            alt: false,
+            ctrl: false,
+          });
+          return;
+        }
+        top += height;
+      }
+    };
+    const lineY = (text: string) =>
+      lines.findIndex((line) => line.replace(ANSI_RE, "").includes(text));
+    dispatch(lineY("npm run lint"));
+    expect(rows.map(isExpanded)).toEqual([false, true, false]);
+  });
+
   test("routes grouped mouse clicks to the matching row before and after resize", () => {
     const chat = new Container();
     const first = createBashRow("npm test");

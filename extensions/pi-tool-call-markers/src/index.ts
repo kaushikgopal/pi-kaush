@@ -2021,23 +2021,43 @@ function renderContainerWithToolGroups(
   return { lines, heights };
 }
 
-// Pi 1.10's Container keeps `{ width, children, parts, lines }` from its last
-// render and routes a click to the child whose `parts` entry covers the
-// line. A grouped render draws members under other children's slots, so the
-// layout is rebuilt from the drawn accounting: each entry owns its lines.
+type ChildLinesEntry = { kind: "lines"; lines: string[] };
+
+// Pi 1.10's Container keeps `{ width, children, parts, lines }` and routes a
+// click to the child whose `parts` slice covers the line. Pi 1.11 replaced
+// `parts` with `entries` (`{ kind: "lines", lines }`) and `joinLines()`.
+// Keep `height` unset so Pi 1.11's ScrollableViewport does not treat this
+// plain object as a full ChildLines instance with `anchorAt`/`rowOf`.
 function mouseChildLines(
   drawn: ContainerRender,
   width: number,
-): { width: number; children: unknown[]; parts: string[][]; lines: string[] } {
+): {
+  width: number;
+  children: unknown[];
+  parts: string[][];
+  entries: ChildLinesEntry[];
+  lines: string[];
+  joinLines(): string[];
+} {
   const children: unknown[] = [];
   const parts: string[][] = [];
+  const entries: ChildLinesEntry[] = [];
   let offset = 0;
   for (const { component, height } of drawn.heights) {
+    const slice = drawn.lines.slice(offset, offset + height);
     children.push(component);
-    parts.push(drawn.lines.slice(offset, offset + height));
+    parts.push(slice);
+    entries.push({ kind: "lines", lines: slice });
     offset += height;
   }
-  return { width, children, parts, lines: drawn.lines };
+  return {
+    width,
+    children,
+    parts,
+    entries,
+    lines: drawn.lines,
+    joinLines: () => drawn.lines,
+  };
 }
 
 // TODO: Replace prototype patching with a public Pi tool/transcript rendering API when available.
@@ -2096,8 +2116,8 @@ function installGroupingPatch(
         // container's mouse-layout cache. Publish the drawn accounting so
         // click-to-expand (Pi routes by per-child line heights) keeps landing
         // on the row that actually owns the line, including grouped members.
-        // Pi 1.0 routes clicks through `mouseLayout`; Pi 1.10 routes through
-        // `childLines`, which pairs each child with the lines it drew.
+        // Pi 1.0 routes clicks through `mouseLayout`; Pi 1.10–1.11 route
+        // through `childLines` (`parts` in 1.10, `entries` in 1.11).
         (this as { mouseLayout?: unknown }).mouseLayout = {
           width,
           children: drawn.heights,
