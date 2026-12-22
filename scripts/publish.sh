@@ -136,14 +136,15 @@ if ! gh run watch "$RUN_ID" --exit-status; then
   exit 1
 fi
 
-echo "Verifying $PKG_NAME@$NEW_VERSION on npm..."
-for attempt in {1..6}; do
-  if npm view "$PKG_NAME@$NEW_VERSION" version --prefer-online; then
+# npm says a new version "may take a few minutes to become available".
+echo "Verifying $PKG_NAME@$NEW_VERSION on npm (up to 5 minutes)..."
+for attempt in {1..30}; do
+  if npm view "$PKG_NAME@$NEW_VERSION" version --prefer-online >/dev/null 2>&1; then
     echo "Done. Release $TAG published and verified on npm as $PKG_NAME@$NEW_VERSION."
     exit 0
   fi
-  if [ "$attempt" -lt 6 ]; then sleep 10; fi
+  if [ "$attempt" -lt 30 ]; then sleep 10; fi
 done
 
-echo "Error: timed out verifying $PKG_NAME@$NEW_VERSION on npm after the publish workflow succeeded. Check the registry." >&2
+echo "Error: timed out verifying $PKG_NAME@$NEW_VERSION on npm after the publish workflow succeeded. The publish likely worked; recheck with: npm view $PKG_NAME@$NEW_VERSION version --prefer-online" >&2
 exit 1

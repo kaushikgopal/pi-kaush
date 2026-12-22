@@ -210,7 +210,7 @@ describe("release script", () => {
       (await f.calls()).some((c) => c.args.includes("--prefer-online")),
     ).toBe(false);
   });
-  test("fails after six registry tries when the version never appears", async () => {
+  test("fails after 30 registry tries when the version never appears", async () => {
     const f = await fixture();
     expect(() =>
       execFileSync("bash", [script, "pi-btw"], {
@@ -225,7 +225,7 @@ describe("release script", () => {
     ).toThrow(/timed out verifying @pi-kaush\/pi-btw@0.1.1/);
     expect(
       (await f.calls()).filter((c) => c.args.includes("--prefer-online")),
-    ).toHaveLength(6);
+    ).toHaveLength(30);
   });
   test("blocks adapter release before any version change when core is unpublished", async () => {
     const f = await fixture();
