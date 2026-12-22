@@ -384,12 +384,34 @@ describe("paired read and edit tools", () => {
     expect(await readFile(bounded, "utf8")).toBe("same\n");
   });
 
-  test("rejects unknown and no-op edits", async () => {
+  test("explains that an unread file needs a tag from read", async () => {
     await writeFile(join(root, "safe.txt"), "same\n");
-    await expect(
-      edit("[safe.txt#AAAAAAAAAAAAAAAA]\nPUT 1.=1:\n+different"),
-    ).rejects.toThrow(/Unknown tag/);
+    await writeFile(join(root, "other.txt"), "other\n");
+    addToolResult((await read("other.txt")).details);
 
+    await expect(
+      edit("[safe.txt#0000000000000000]\nPUT 1.=1:\n+different"),
+    ).rejects.toThrow(
+      "safe.txt has not been read on the current session branch. Use read first to get a tag; tags must never be guessed.",
+    );
+    expect(await readFile(join(root, "safe.txt"), "utf8")).toBe("same\n");
+  });
+
+  test("explains an unknown tag for a file already read", async () => {
+    await writeFile(join(root, "safe.txt"), "same\n");
+    const tagged = await read("safe.txt");
+    addToolResult(tagged.details);
+
+    await expect(
+      edit("[safe.txt#0000000000000000]\nPUT 1.=1:\n+different"),
+    ).rejects.toThrow(
+      "Tag 0000000000000000 for safe.txt is stale or unknown. Use the latest tag from read or edit on this file.",
+    );
+    expect(await readFile(join(root, "safe.txt"), "utf8")).toBe("same\n");
+  });
+
+  test("rejects no-op edits", async () => {
+    await writeFile(join(root, "safe.txt"), "same\n");
     const tagged = await read("safe.txt");
     addToolResult(tagged.details);
     await expect(edit(`${header(tagged)}\nPUT 1.=1:\n+same`)).rejects.toThrow(

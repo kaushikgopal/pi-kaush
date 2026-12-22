@@ -168,7 +168,7 @@ describe("nested tool results", () => {
     expect(harness.nestedEntries()).toEqual([]);
     await expect(
       harness.edit(`${hashlineHeader(failed)}\nPUT 1.=1:\n+ONE`),
-    ).rejects.toThrow(/Unknown tag/);
+    ).rejects.toThrow(/has not been read on the current session branch/);
     expect(await readFile(path, "utf8")).toBe("one\ntwo\n");
   });
 
@@ -195,7 +195,7 @@ describe("nested tool results", () => {
     expect(harness.nestedEntries()).toEqual([]);
     await expect(
       harness.edit(`${hashlineHeader(tagged)}\nPUT 1.=1:\n+ONE`),
-    ).rejects.toThrow(/Unknown tag/);
+    ).rejects.toThrow(/has not been read on the current session branch/);
     expect(await readFile(path, "utf8")).toBe("one\ntwo\n");
   });
 
@@ -211,7 +211,7 @@ describe("nested tool results", () => {
 
     await expect(
       harness.edit(`${hashlineHeader(tagged)}\nPUT 1.=1:\n+ONE`),
-    ).rejects.toThrow(/Unknown tag/);
+    ).rejects.toThrow(/has not been read on the current session branch/);
     expect(await readFile(path, "utf8")).toBe("one\ntwo\n");
   });
 
@@ -231,7 +231,7 @@ describe("nested tool results", () => {
 
     await expect(
       harness.edit(`${hashlineHeader(tagged)}\nPUT 1.=1:\n+ONE`),
-    ).rejects.toThrow(/Unknown tag/);
+    ).rejects.toThrow(/has not been read on the current session branch/);
 
     // Re-recording on the current branch restores authorization.
     await harness.nested("read", tagged);
