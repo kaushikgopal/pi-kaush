@@ -1935,13 +1935,13 @@ describe("tool-call-markers with Pi's real renderer", () => {
 
   test.each([
     ["custom-templates/review.md", "≡"],
-    ["@custom-templates/review.md", "≡"],
+    ["@custom-templates/review.md", "●"],
     [`${process.cwd()}/custom-templates/review.md`, "≡"],
     ["custom-templates/unregistered.md", "●"],
     ["https://example.com/SKILL.md", "●"],
     ["skill/SKILL.md.bak", "●"],
     ["skill/SKILL.md", "§"],
-    ["@SKILL.md", "§"],
+    ["@SKILL.md", "●"],
   ])("marks a standalone read of %s with %s", (path, glyph) => {
     const row = createReadRow(path);
     settle(row, "output");

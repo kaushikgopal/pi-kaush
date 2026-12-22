@@ -482,7 +482,9 @@ async function buildPlan(
     });
     if (!found) {
       throw new Error(
-        `Unknown tag ${fileInput.tag} for ${fileInput.path}. Use a tag returned by read or edit on the current session branch.`,
+        registry.hasPath(canonicalPath)
+          ? `Tag ${fileInput.tag} for ${fileInput.path} is stale or unknown. Use the latest tag from read or edit on this file.`
+          : `${fileInput.path} has not been read on the current session branch. Use read first to get a tag; tags must never be guessed.`,
       );
     }
     if ("ambiguous" in found) {

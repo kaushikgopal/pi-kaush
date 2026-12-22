@@ -112,6 +112,10 @@ export class HashlineRegistry {
     });
   }
 
+  hasPath(canonicalPath: string): boolean {
+    return this.byPath.has(canonicalPath);
+  }
+
   lookup(
     canonicalPath: string,
     tag: string,
