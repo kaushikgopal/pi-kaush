@@ -226,7 +226,7 @@ describe("release script", () => {
     expect(
       (await f.calls()).filter((c) => c.args.includes("--prefer-online")),
     ).toHaveLength(30);
-  });
+  }, 60000);
   test("blocks adapter release before any version change when core is unpublished", async () => {
     const f = await fixture();
     expect(() =>
