@@ -1,0 +1,101 @@
+[
+  {
+    "id": "@pi-kaush/pi-verbatim-compaction@0.2.6",
+    "name": "@pi-kaush/pi-verbatim-compaction",
+    "version": "0.2.6",
+    "size": 40245,
+    "unpackedSize": 157031,
+    "shasum": "792aa3f61cc6749754356598a3eb1005e43d7f8f",
+    "integrity": "sha512-Eeex+zA8Opi9uXKC3Qbkw8jols3ROEK9D6jebn2ypLy6lV1Mck+JeSBG/gprPPf7qQYdBON+mg2Hh6zQxC5tLA==",
+    "filename": "pi-kaush-pi-verbatim-compaction-0.2.6.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 2006,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 14914,
+        "mode": 420
+      },
+      {
+        "path": "index.ts",
+        "size": 148,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 2310,
+        "mode": 384
+      },
+      {
+        "path": "settings.json",
+        "size": 446,
+        "mode": 420
+      },
+      {
+        "path": "src/chat-log.ts",
+        "size": 15559,
+        "mode": 420
+      },
+      {
+        "path": "src/compactor.ts",
+        "size": 9974,
+        "mode": 420
+      },
+      {
+        "path": "src/decision-planner.ts",
+        "size": 5036,
+        "mode": 420
+      },
+      {
+        "path": "src/extension.ts",
+        "size": 11004,
+        "mode": 420
+      },
+      {
+        "path": "src/planner.ts",
+        "size": 23553,
+        "mode": 420
+      },
+      {
+        "path": "src/ranges.ts",
+        "size": 18041,
+        "mode": 420
+      },
+      {
+        "path": "src/recall.ts",
+        "size": 13814,
+        "mode": 420
+      },
+      {
+        "path": "src/settings.ts",
+        "size": 11399,
+        "mode": 420
+      },
+      {
+        "path": "src/speculation.ts",
+        "size": 9410,
+        "mode": 420
+      },
+      {
+        "path": "src/transcript.ts",
+        "size": 13639,
+        "mode": 420
+      },
+      {
+        "path": "src/types.ts",
+        "size": 4708,
+        "mode": 420
+      }
+    ],
+    "entryCount": 17,
+    "bundled": []
+  }
+]

@@ -1,0 +1,46 @@
+[
+  {
+    "id": "@pi-kaush/pi-activity@0.1.1",
+    "name": "@pi-kaush/pi-activity",
+    "version": "0.1.1",
+    "size": 5881,
+    "unpackedSize": 16998,
+    "shasum": "12ef9b6831739a8feca931ded1041b5fe1fd998f",
+    "integrity": "sha512-pv6OvTKbCw8KDdU5uYWaX2qjVGUROoJULbROmGjqeik9q7acfAjoRY9Hb6mayvA2V+Fb5djV8Rfrq3qnyNnWlA==",
+    "filename": "pi-kaush-pi-activity-0.1.1.tgz",
+    "files": [
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1154,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 5505,
+        "mode": 420
+      },
+      {
+        "path": "src/panel.ts",
+        "size": 6132,
+        "mode": 420
+      },
+      {
+        "path": "src/shell.ts",
+        "size": 1116,
+        "mode": 420
+      },
+      {
+        "path": "src/tasks.ts",
+        "size": 2021,
+        "mode": 420
+      }
+    ],
+    "entryCount": 6,
+    "bundled": []
+  }
+]

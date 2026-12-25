@@ -1,0 +1,41 @@
+[
+  {
+    "id": "@pi-kaush/pi-gemini-decisions@0.1.0",
+    "name": "@pi-kaush/pi-gemini-decisions",
+    "version": "0.1.0",
+    "size": 8792,
+    "unpackedSize": 28180,
+    "shasum": "b65c39ff75db33ca622cf5ccd46174dbe3358e90",
+    "integrity": "sha512-dNa4U1g4OtbkX2okMnjef9Kb7UvEiCfcXN7UtQ1ybZ39z+HlQnGcGesAiHdDLYjltiodyhnQOijE7tDsRw84cw==",
+    "filename": "pi-kaush-pi-gemini-decisions-0.1.0.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 250,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 2935,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1477,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 22448,
+        "mode": 420
+      }
+    ],
+    "entryCount": 5,
+    "bundled": []
+  }
+]

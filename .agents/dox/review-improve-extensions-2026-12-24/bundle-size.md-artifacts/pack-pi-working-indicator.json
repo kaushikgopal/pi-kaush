@@ -1,0 +1,41 @@
+[
+  {
+    "id": "@pi-kaush/pi-working-indicator@0.1.3",
+    "name": "@pi-kaush/pi-working-indicator",
+    "version": "0.1.3",
+    "size": 2902,
+    "unpackedSize": 6617,
+    "shasum": "e3e1f0a5beb399212403d0c5d6b76649f992e440",
+    "integrity": "sha512-WliRhB7Lz64nhKq0I69IPIGm1xn+9iyzsPlnMjn++7yhm9kUaZQKv5YlVy8eJq0r+LLynJbQP1QMeF6mv1CqDQ==",
+    "filename": "pi-kaush-pi-working-indicator-0.1.3.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 626,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 863,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1284,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 2774,
+        "mode": 420
+      }
+    ],
+    "entryCount": 5,
+    "bundled": []
+  }
+]

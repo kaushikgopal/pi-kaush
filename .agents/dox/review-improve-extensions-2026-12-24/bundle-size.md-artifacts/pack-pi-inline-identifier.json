@@ -1,0 +1,56 @@
+[
+  {
+    "id": "@pi-kaush/pi-inline-identifier@0.1.7",
+    "name": "@pi-kaush/pi-inline-identifier",
+    "version": "0.1.7",
+    "size": 12799,
+    "unpackedSize": 45301,
+    "shasum": "5a597ca25b86c7e5933f7818f260b71184fbe296",
+    "integrity": "sha512-9ebzhobQDtQuNxs+vxWHmdp0PJl7xaDAt4nDarBZ4KJPXc7W0Qky7nfFl1XVRtPlm5dgwmBsCaXxjJy8D9zhLQ==",
+    "filename": "pi-kaush-pi-inline-identifier-0.1.7.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 1447,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 5323,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1489,
+        "mode": 384
+      },
+      {
+        "path": "src/agent.ts",
+        "size": 7814,
+        "mode": 420
+      },
+      {
+        "path": "src/core.ts",
+        "size": 14327,
+        "mode": 420
+      },
+      {
+        "path": "src/prompt.ts",
+        "size": 10404,
+        "mode": 420
+      },
+      {
+        "path": "src/skill.ts",
+        "size": 3427,
+        "mode": 420
+      }
+    ],
+    "entryCount": 8,
+    "bundled": []
+  }
+]

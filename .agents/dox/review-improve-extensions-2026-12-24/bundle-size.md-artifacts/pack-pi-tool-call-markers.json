@@ -1,0 +1,96 @@
+[
+  {
+    "id": "@pi-kaush/pi-tool-call-markers@0.3.35",
+    "name": "@pi-kaush/pi-tool-call-markers",
+    "version": "0.3.35",
+    "size": 59752,
+    "unpackedSize": 196591,
+    "shasum": "3dec7948b0e93782a8e779cd779ec076c46bf17f",
+    "integrity": "sha512-JQM76TUoRoZ0sfvBHPS8knL8eYGjWBobSehgIDaZdhxTXFu5vd9D5za/ZHas8nLn114+n7a3j46aiYMvZhz5Cw==",
+    "filename": "pi-kaush-pi-tool-call-markers-0.3.35.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 19585,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 18055,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1419,
+        "mode": 384
+      },
+      {
+        "path": "src/bash-block.ts",
+        "size": 6895,
+        "mode": 420
+      },
+      {
+        "path": "src/codemode-calls.ts",
+        "size": 6746,
+        "mode": 420
+      },
+      {
+        "path": "src/container-hooks.ts",
+        "size": 2358,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 85714,
+        "mode": 420
+      },
+      {
+        "path": "src/info-visibility-state.ts",
+        "size": 1425,
+        "mode": 420
+      },
+      {
+        "path": "src/info-visibility.ts",
+        "size": 3061,
+        "mode": 420
+      },
+      {
+        "path": "src/muted.ts",
+        "size": 3580,
+        "mode": 420
+      },
+      {
+        "path": "src/prompt-shell.ts",
+        "size": 6130,
+        "mode": 420
+      },
+      {
+        "path": "src/question-block.ts",
+        "size": 12131,
+        "mode": 420
+      },
+      {
+        "path": "src/sanitize.ts",
+        "size": 1088,
+        "mode": 420
+      },
+      {
+        "path": "src/thinking-block-merger.ts",
+        "size": 26620,
+        "mode": 420
+      },
+      {
+        "path": "src/thinking-rail.ts",
+        "size": 714,
+        "mode": 420
+      }
+    ],
+    "entryCount": 16,
+    "bundled": []
+  }
+]

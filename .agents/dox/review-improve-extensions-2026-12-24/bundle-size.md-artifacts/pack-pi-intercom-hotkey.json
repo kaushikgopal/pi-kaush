@@ -1,0 +1,41 @@
+[
+  {
+    "id": "@pi-kaush/pi-intercom-hotkey@0.1.1",
+    "name": "@pi-kaush/pi-intercom-hotkey",
+    "version": "0.1.1",
+    "size": 2339,
+    "unpackedSize": 4684,
+    "shasum": "14b20981f6aee5e4aba2e5d804f74a8adc56ab8b",
+    "integrity": "sha512-p0e5IzfStZdADjUJsJh0v+6BvI2NgtyHpRUtLV/zqlWSlYI5DFA9TufuPhLUPXvm4Wa3KSNw5aWa685boDG57w==",
+    "filename": "pi-kaush-pi-intercom-hotkey-0.1.1.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 84,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 1258,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1207,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 1065,
+        "mode": 420
+      }
+    ],
+    "entryCount": 5,
+    "bundled": []
+  }
+]

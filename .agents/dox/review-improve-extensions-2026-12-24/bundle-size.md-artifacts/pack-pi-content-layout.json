@@ -1,0 +1,56 @@
+[
+  {
+    "id": "@pi-kaush/pi-content-layout@0.1.21",
+    "name": "@pi-kaush/pi-content-layout",
+    "version": "0.1.21",
+    "size": 17301,
+    "unpackedSize": 57745,
+    "shasum": "9da859827701fdc86528f2cf06dd00d4dd3dfea8",
+    "integrity": "sha512-vKNVe1LOma7Kxuii7eNO3kSnsfOnVtp2zmS8pVWUG5HEA7srnJTL4sahpXm9eynMHzesALjQAei9TlDrXP+eYA==",
+    "filename": "pi-kaush-pi-content-layout-0.1.21.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 5227,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 5768,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1351,
+        "mode": 420
+      },
+      {
+        "path": "src/container-hooks.ts",
+        "size": 2381,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 22805,
+        "mode": 420
+      },
+      {
+        "path": "src/intercom-message.ts",
+        "size": 13887,
+        "mode": 420
+      },
+      {
+        "path": "src/render.ts",
+        "size": 5256,
+        "mode": 420
+      }
+    ],
+    "entryCount": 8,
+    "bundled": []
+  }
+]

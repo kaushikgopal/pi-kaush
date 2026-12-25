@@ -1,0 +1,56 @@
+[
+  {
+    "id": "@pi-kaush/pi-agent-mode@0.2.3",
+    "name": "@pi-kaush/pi-agent-mode",
+    "version": "0.2.3",
+    "size": 10045,
+    "unpackedSize": 32635,
+    "shasum": "f03c97777146d28e19d2df97daea4f74c7b2f071",
+    "integrity": "sha512-Vqt6OJ1Zq/7waYP/7Qz3Fm7oWGqD4q/qraX7nP3FYEdlqE7YAIJ+UnOYBdYiiePjreq88TpDoOZJSogua4c/Yg==",
+    "filename": "pi-kaush-pi-agent-mode-0.2.3.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 1707,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 3402,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1384,
+        "mode": 420
+      },
+      {
+        "path": "src/agent-discovery.ts",
+        "size": 4912,
+        "mode": 420
+      },
+      {
+        "path": "src/agent-picker.ts",
+        "size": 2673,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 16465,
+        "mode": 420
+      },
+      {
+        "path": "src/model-spec.ts",
+        "size": 1022,
+        "mode": 420
+      }
+    ],
+    "entryCount": 8,
+    "bundled": []
+  }
+]

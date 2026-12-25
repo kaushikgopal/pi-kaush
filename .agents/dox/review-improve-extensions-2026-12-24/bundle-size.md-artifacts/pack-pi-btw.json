@@ -1,0 +1,46 @@
+[
+  {
+    "id": "@pi-kaush/pi-btw@0.1.10",
+    "name": "@pi-kaush/pi-btw",
+    "version": "0.1.10",
+    "size": 10375,
+    "unpackedSize": 30970,
+    "shasum": "b89e1f698bf56e86ffefa59b401d6c703db2a354",
+    "integrity": "sha512-0V/+rS32EbmCw+r155z/6moDzWIM49ZPL/jKHpEulZasEjZn4cn6hGem69EQVcZNvVLMw48VmBKOR1AiCfS7HQ==",
+    "filename": "pi-kaush-pi-btw-0.1.10.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 1473,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 6419,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1270,
+        "mode": 384
+      },
+      {
+        "path": "src/compact.ts",
+        "size": 3102,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 17636,
+        "mode": 420
+      }
+    ],
+    "entryCount": 6,
+    "bundled": []
+  }
+]

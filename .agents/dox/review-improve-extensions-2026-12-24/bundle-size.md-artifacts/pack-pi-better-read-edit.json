@@ -1,0 +1,291 @@
+[
+  {
+    "id": "@pi-kaush/pi-better-read-edit@0.2.10",
+    "name": "@pi-kaush/pi-better-read-edit",
+    "version": "0.2.10",
+    "size": 108428,
+    "unpackedSize": 439611,
+    "shasum": "84d7a1914458d9d5cdc133e0b8826a5a5fb0765c",
+    "integrity": "sha512-mNvCtjVaXlNEIBDfd9utQnPKcv17nffiENZpp5w+sLqt7zQb7b23pjPWNe6KgrqtjLsW7zBMM4wpV/g6numL8Q==",
+    "filename": "pi-kaush-pi-better-read-edit-0.2.10.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 2597,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "Makefile",
+        "size": 1423,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 15778,
+        "mode": 420
+      },
+      {
+        "path": "bench/cli.mjs",
+        "size": 9114,
+        "mode": 420
+      },
+      {
+        "path": "bench/config.mjs",
+        "size": 9714,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures.mjs",
+        "size": 5905,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/append-eof-newline.json",
+        "size": 1088,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/blank-heavy-repeats.json",
+        "size": 1376,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/large-delete.json",
+        "size": 779,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/long-doc-repeated-edits.json",
+        "size": 7271,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/multi-file-rotation.json",
+        "size": 1132,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/no-trailing-newline-append.json",
+        "size": 834,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/ranged-read-tail.json",
+        "size": 110927,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/repeated-context.json",
+        "size": 1093,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/repeated-region-edits.json",
+        "size": 1377,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/semantic-locate.json",
+        "size": 1552,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/two-files.json",
+        "size": 899,
+        "mode": 420
+      },
+      {
+        "path": "bench/fixtures/two-splices.json",
+        "size": 1119,
+        "mode": 420
+      },
+      {
+        "path": "bench/isolation.mjs",
+        "size": 2350,
+        "mode": 420
+      },
+      {
+        "path": "bench/journal.mjs",
+        "size": 1103,
+        "mode": 420
+      },
+      {
+        "path": "bench/models.mjs",
+        "size": 4843,
+        "mode": 420
+      },
+      {
+        "path": "bench/orchestrator.mjs",
+        "size": 10271,
+        "mode": 420
+      },
+      {
+        "path": "bench/protocol.mjs",
+        "size": 16671,
+        "mode": 420
+      },
+      {
+        "path": "bench/publish.mjs",
+        "size": 7268,
+        "mode": 420
+      },
+      {
+        "path": "bench/published/README.md",
+        "size": 1688,
+        "mode": 420
+      },
+      {
+        "path": "bench/README.md",
+        "size": 7564,
+        "mode": 420
+      },
+      {
+        "path": "bench/report.mjs",
+        "size": 9563,
+        "mode": 420
+      },
+      {
+        "path": "bench/runner.mjs",
+        "size": 9009,
+        "mode": 420
+      },
+      {
+        "path": "bench/scheduler.mjs",
+        "size": 2274,
+        "mode": 420
+      },
+      {
+        "path": "bench/scoring.mjs",
+        "size": 1997,
+        "mode": 420
+      },
+      {
+        "path": "bench/util.mjs",
+        "size": 6336,
+        "mode": 420
+      },
+      {
+        "path": "bench/verify.mjs",
+        "size": 13761,
+        "mode": 420
+      },
+      {
+        "path": "bench/workspace.mjs",
+        "size": 3600,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1574,
+        "mode": 384
+      },
+      {
+        "path": "src/context/output-ceiling.ts",
+        "size": 9797,
+        "mode": 420
+      },
+      {
+        "path": "src/edit/input.ts",
+        "size": 15012,
+        "mode": 420
+      },
+      {
+        "path": "src/edit/tool.ts",
+        "size": 27530,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/apply.ts",
+        "size": 5508,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/contract.ts",
+        "size": 9871,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/parser.ts",
+        "size": 4943,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/recovery.ts",
+        "size": 6443,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/registry.ts",
+        "size": 4546,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/render.ts",
+        "size": 1965,
+        "mode": 420
+      },
+      {
+        "path": "src/hashline/snapshot-store.ts",
+        "size": 4330,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 2192,
+        "mode": 420
+      },
+      {
+        "path": "src/model-routing.ts",
+        "size": 1628,
+        "mode": 420
+      },
+      {
+        "path": "src/read/artifacts.ts",
+        "size": 29087,
+        "mode": 420
+      },
+      {
+        "path": "src/read/bounded.ts",
+        "size": 1978,
+        "mode": 420
+      },
+      {
+        "path": "src/read/commands.ts",
+        "size": 3340,
+        "mode": 420
+      },
+      {
+        "path": "src/read/local-text.ts",
+        "size": 6354,
+        "mode": 420
+      },
+      {
+        "path": "src/read/safe-url.ts",
+        "size": 10071,
+        "mode": 420
+      },
+      {
+        "path": "src/read/selectors.ts",
+        "size": 4241,
+        "mode": 420
+      },
+      {
+        "path": "src/read/tool.ts",
+        "size": 13085,
+        "mode": 420
+      },
+      {
+        "path": "src/settings.ts",
+        "size": 2770,
+        "mode": 420
+      }
+    ],
+    "entryCount": 55,
+    "bundled": []
+  }
+]

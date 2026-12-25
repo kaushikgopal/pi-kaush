@@ -1,0 +1,41 @@
+[
+  {
+    "id": "@pi-kaush/pi-footer-minimal@0.1.9",
+    "name": "@pi-kaush/pi-footer-minimal",
+    "version": "0.1.9",
+    "size": 11550,
+    "unpackedSize": 35220,
+    "shasum": "d0a06d80d4d1729dd04650bb24d67a3aea90f0c1",
+    "integrity": "sha512-Ka4bj2gGMKwv6QxbL27CbM9TRo8ali8xQOVRZ6vaeJKraFD6mS42bpAPRnsXNM2QbeoHWK6iTi8m3uQUgsjYiQ==",
+    "filename": "pi-kaush-pi-footer-minimal-0.1.9.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 2054,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 8127,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1365,
+        "mode": 384
+      },
+      {
+        "path": "src/index.ts",
+        "size": 22604,
+        "mode": 420
+      }
+    ],
+    "entryCount": 5,
+    "bundled": []
+  }
+]

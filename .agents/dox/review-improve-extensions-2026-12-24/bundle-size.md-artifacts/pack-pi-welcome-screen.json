@@ -1,0 +1,46 @@
+[
+  {
+    "id": "@pi-kaush/pi-welcome-screen@0.1.13",
+    "name": "@pi-kaush/pi-welcome-screen",
+    "version": "0.1.13",
+    "size": 139772,
+    "unpackedSize": 185727,
+    "shasum": "69f7213b16442a090b102b801a9d5d51edbf0728",
+    "integrity": "sha512-B41/rfw7PKSoiY38x1YqOTO5tvK4n/B2HCKdKn1HOkjXTSIexzB/2qGlyCbuCp6TXNyr8wttDoGjKO/2YZy3Yg==",
+    "filename": "pi-kaush-pi-welcome-screen-0.1.13.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 3662,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 3871,
+        "mode": 420
+      },
+      {
+        "path": "assets/pi-welcome.webp",
+        "size": 121194,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1365,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 54565,
+        "mode": 420
+      }
+    ],
+    "entryCount": 6,
+    "bundled": []
+  }
+]

@@ -1,0 +1,41 @@
+[
+  {
+    "id": "@pi-kaush/pi-reload-hotkey@0.1.1",
+    "name": "@pi-kaush/pi-reload-hotkey",
+    "version": "0.1.1",
+    "size": 1957,
+    "unpackedSize": 3732,
+    "shasum": "0dee4543096f5305d21c4372f1be7b7a5831b494",
+    "integrity": "sha512-DeucuYgV3yIkWucpU7ZHwZFCPTuSYOcy6UnKXCu06IIr/eZHtzSk9BSvKz3zU2U/dXUnjMXz9D6MoeN2rM938Q==",
+    "filename": "pi-kaush-pi-reload-hotkey-0.1.1.tgz",
+    "files": [
+      {
+        "path": "CHANGELOG.md",
+        "size": 74,
+        "mode": 420
+      },
+      {
+        "path": "LICENSE",
+        "size": 1070,
+        "mode": 420
+      },
+      {
+        "path": "README.md",
+        "size": 899,
+        "mode": 420
+      },
+      {
+        "path": "package.json",
+        "size": 1169,
+        "mode": 420
+      },
+      {
+        "path": "src/index.ts",
+        "size": 520,
+        "mode": 420
+      }
+    ],
+    "entryCount": 5,
+    "bundled": []
+  }
+]
