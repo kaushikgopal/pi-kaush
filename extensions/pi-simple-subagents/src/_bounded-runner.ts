@@ -400,7 +400,7 @@ export function buildChildArgs(input: ChildArgsInput): string[] {
 /** Everything a bounded run shares across its children. */
 export interface RunContext {
   readonly defaultCwd: string;
-  readonly agents: readonly AgentConfig[];
+  readonly agentsFor: (item: BoundedItem) => readonly AgentConfig[];
   readonly profiles: ModelProfilesConfig;
   /** Lower-cased `provider/id` references Pi can currently run. */
   readonly availableModels: ReadonlySet<string>;
@@ -451,9 +451,9 @@ function invalidResult(
   profile: string | undefined,
   reason: string,
 ): SingleResult {
-  const agent = ctx.agents.find(
-    (candidate) => candidate.name === request.item.agent,
-  );
+  const agent = ctx
+    .agentsFor(request.item)
+    .find((candidate) => candidate.name === request.item.agent);
   return {
     agent: request.item.agent,
     ...(agent?.emoji ? { agentEmoji: agent.emoji } : {}),
@@ -728,21 +728,11 @@ function settleResult(
 async function runSingleAgent(
   ctx: RunContext,
   request: RunRequest,
+  agent: AgentConfig,
   attempt: Attempt,
 ): Promise<SingleResult> {
   const { item, step } = request;
   const { limits, trace } = ctx;
-  const agent = ctx.agents.find((candidate) => candidate.name === item.agent);
-  if (!agent) {
-    const available =
-      ctx.agents.map((candidate) => `"${candidate.name}"`).join(", ") || "none";
-    return invalidResult(
-      ctx,
-      request,
-      attempt.profile,
-      `Unknown agent: "${item.agent}". Available agents: ${available}.`,
-    );
-  }
 
   const requestedModelSpec = attempt.model?.trim() || agent.model?.trim();
   const requestedModel = resolveRequestedModel(
@@ -758,7 +748,7 @@ async function runSingleAgent(
       `Model "${requestedModelSpec}" is not available in Pi's model catalog or its provider has no authentication.`,
     );
 
-  const cwd = item.cwd ?? ctx.defaultCwd;
+  const cwd = path.resolve(ctx.defaultCwd, item.cwd?.trim() || ".");
   const result: SingleResult = {
     agent: item.agent,
     agentSource: agent.source,
@@ -892,10 +882,10 @@ function shouldStopProfileLadder(result: SingleResult): boolean {
   );
 }
 
-function planFor(ctx: RunContext, item: BoundedItem) {
+function planFor(ctx: RunContext, item: BoundedItem, agent: AgentConfig) {
   return planProfileAttempts({
     agentName: item.agent,
-    agent: ctx.agents.find((candidate) => candidate.name === item.agent),
+    agent,
     ...(item.model !== undefined ? { model: item.model } : {}),
     ...(item.profile !== undefined ? { profile: item.profile } : {}),
     profiles: ctx.profiles,
@@ -907,7 +897,20 @@ async function runAgentWithProfile(
   ctx: RunContext,
   request: RunRequest,
 ): Promise<SingleResult> {
-  const plan = planFor(ctx, request.item);
+  const { item } = request;
+  const agents = ctx.agentsFor(item);
+  const agent = agents.find((candidate) => candidate.name === item.agent);
+  if (!agent) {
+    const available =
+      agents.map((candidate) => `"${candidate.name}"`).join(", ") || "none";
+    return invalidResult(
+      ctx,
+      request,
+      item.profile,
+      `Unknown agent: "${item.agent}". Available agents: ${available}.`,
+    );
+  }
+  const plan = planFor(ctx, item, agent);
   switch (plan.kind) {
     case "rejected":
       return invalidResult(ctx, request, plan.profile, plan.reason);
@@ -915,6 +918,7 @@ async function runAgentWithProfile(
       return runSingleAgent(
         ctx,
         request,
+        agent,
         plan.model !== undefined ? { model: plan.model } : {},
       );
     case "ladder":
@@ -924,7 +928,7 @@ async function runAgentWithProfile(
   const attempts: ModelAttempt[] = [];
   let finalResult: SingleResult | undefined;
   for (const [index, model] of plan.candidates.entries()) {
-    const result = await runSingleAgent(ctx, request, {
+    const result = await runSingleAgent(ctx, request, agent, {
       model,
       profile: plan.profile,
       modelFallbacks: plan.candidates.slice(index + 1),
@@ -948,16 +952,14 @@ async function runAgentWithProfile(
 function previewAttempt(
   ctx: RunContext,
   item: BoundedItem,
+  agent: AgentConfig,
 ): { requestedModel?: string; profile?: string } {
-  const plan = planFor(ctx, item);
+  const plan = planFor(ctx, item, agent);
   switch (plan.kind) {
     case "direct": {
-      const agent = ctx.agents.find(
-        (candidate) => candidate.name === item.agent,
-      );
       const requestedModel = resolveRequestedModel(
         plan.model,
-        agent?.model,
+        agent.model,
         ctx.resolveModel,
       );
       return requestedModel !== undefined ? { requestedModel } : {};
@@ -1119,7 +1121,9 @@ async function runChain(
 }
 
 function parallelPlaceholder(ctx: RunContext, item: BoundedItem): SingleResult {
-  const agent = ctx.agents.find((candidate) => candidate.name === item.agent);
+  const agent = ctx
+    .agentsFor(item)
+    .find((candidate) => candidate.name === item.agent);
   return {
     agent: item.agent,
     ...(agent?.emoji ? { agentEmoji: agent.emoji } : {}),
@@ -1129,7 +1133,7 @@ function parallelPlaceholder(ctx: RunContext, item: BoundedItem): SingleResult {
     messages: [],
     output: "",
     stderr: "",
-    ...previewAttempt(ctx, item),
+    ...(agent ? previewAttempt(ctx, item, agent) : {}),
     usage: emptyUsage(),
   };
 }

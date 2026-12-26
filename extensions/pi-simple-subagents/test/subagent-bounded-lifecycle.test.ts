@@ -49,7 +49,7 @@ function makeRunContext(rootSessionId = "root"): {
   return {
     context: {
       defaultCwd: process.cwd(),
-      agents: [agent],
+      agentsFor: () => [agent],
       profiles: {} as ModelProfilesConfig,
       availableModels: new Set(),
       resolveModel: () => undefined,
@@ -292,7 +292,10 @@ describe("bounded runtime limits", () => {
       return child;
     });
     const { context } = makeRunContext(randomUUID());
-    const limited = { ...context, agents: [{ ...agent, maxRuntimeMs: 30 }] };
+    const limited = {
+      ...context,
+      agentsFor: () => [{ ...agent, maxRuntimeMs: 30 }],
+    };
 
     const outcome = await runBoundedPlan(limited, {
       kind: "single",
