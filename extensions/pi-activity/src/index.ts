@@ -114,23 +114,14 @@ export default function activity(pi: ExtensionAPI) {
     name: "background_shell",
     label: "Background shell",
     description:
-      "Run a local command in the background with user approval. Its exit status (not output) wakes you in this session. Do not append &.",
+      "Run a command in local Bash in the background, outside custom shell handlers. Its exit status (not output) wakes you in this session. Do not append &.",
     parameters: Type.Object({ command: Type.String({ minLength: 1 }) }),
     async execute(_call, { command }, signal, _update, ctx) {
       if (!session || !ctx.hasUI || !pi.getActiveTools().includes("bash"))
         throw new Error("Requires an interactive session with bash enabled.");
       if (!command.trim() || /[\x00-\x1f\x7f-\x9f]/.test(command))
         throw new Error("Use a single line without control characters.");
-      if (
-        signal?.aborted ||
-        !(await ctx.ui.confirm(
-          "Run in local Bash outside custom shell handlers?",
-          command,
-        )) ||
-        signal?.aborted ||
-        !session
-      )
-        throw new Error("Background command cancelled.");
+      if (signal?.aborted) throw new Error("Background command cancelled.");
       const id = startShell(command, ctx, true);
       return {
         content: [

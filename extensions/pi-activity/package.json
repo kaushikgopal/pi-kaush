@@ -1,6 +1,6 @@
 {
   "name": "@pi-kaush/pi-activity",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Track background commands and scheduled wakeups in Pi.",
   "license": "MIT",
   "author": "Kaushik Gopal",

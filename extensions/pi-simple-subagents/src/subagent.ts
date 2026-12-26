@@ -274,7 +274,8 @@ function createSubagentParams(
     ),
     cwd: Type.Optional(
       Type.String({
-        description: "Working directory for the agent process (single mode)",
+        description:
+          "Working directory for execution and project agent discovery (single mode)",
       }),
     ),
     tools: toolsSchema(),
@@ -409,28 +410,58 @@ const PERMISSION_DIALOG = {
   blockedKind: "permission",
 } as ExtensionUIDialogOptions;
 
+/** Keep the definitions shown for approval fixed until every child has launched. */
+function callDiscovery(
+  { cwd: defaultCwd }: ExtensionContext,
+  scope: AgentScope,
+) {
+  const byCwd = new Map<string, AgentDiscoveryResult>();
+  return (item: { readonly cwd?: string }) => {
+    const cwd =
+      scope === "user"
+        ? defaultCwd
+        : path.resolve(defaultCwd, item.cwd?.trim() || ".");
+    let discovery = byCwd.get(cwd);
+    if (!discovery) {
+      discovery = discoverAgents(cwd, scope);
+      byCwd.set(cwd, discovery);
+    }
+    return discovery;
+  };
+}
+
 /** Asks before running repo-controlled agents; resolves true when allowed. */
 async function approveProjectAgents(
   ctx: ExtensionContext,
   selection: AgentSelection,
-  discovery: AgentDiscoveryResult,
-  agentNames: readonly string[],
+  discover: ReturnType<typeof callDiscovery>,
+  items: readonly { readonly agent: string; readonly cwd?: string }[],
 ): Promise<boolean> {
   if (selection.scope === "user" || !ctx.hasUI) return true;
-  const requiringConfirmation = [...new Set(agentNames)]
-    .map((name) => discovery.agents.find((agent) => agent.name === name))
-    .filter(
-      (agent): agent is AgentConfig =>
-        agent?.source === "project" &&
-        shouldConfirmProjectAgent(agent, selection.confirmProjectAgents),
+  const sources = new Map<string, Set<string>>();
+  for (const item of items) {
+    const discovery = discover(item);
+    const agent = discovery.agents.find(
+      (candidate) => candidate.name === item.agent,
     );
-  if (requiringConfirmation.length === 0) return true;
-  const names = requiringConfirmation
-    .map((agent) => formatAgentDisplayName(agent))
-    .join(", ");
+    if (
+      agent?.source !== "project" ||
+      !shouldConfirmProjectAgent(agent, selection.confirmProjectAgents)
+    )
+      continue;
+    const source = path.dirname(agent.filePath);
+    const names = sources.get(source) ?? new Set<string>();
+    names.add(formatAgentDisplayName(agent));
+    sources.set(source, names);
+  }
+  if (!sources.size) return true;
+  const summary = Array.from(
+    sources,
+    ([source, names]) => `Agents: ${[...names].join(", ")}\nSource: ${source}`,
+  ).join("\n\n");
   return ctx.ui.confirm(
     "Run project-local agents?",
-    `Agents: ${names}\nSource: ${discovery.projectAgentsDir ?? "(unknown)"}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
+    `${summary}\n\nProject agents are repo-controlled. Only continue for trusted repositories.`,
     PERMISSION_DIALOG,
   );
 }
@@ -507,12 +538,19 @@ async function runCommand(
 
   const profiles = env.loadProfiles();
   const { selection, plan } = command;
-  const discovery = discoverAgents(ctx.cwd, selection.scope);
+  const discover = callDiscovery(ctx, selection.scope);
+  const items = plan.kind === "invalid" ? [] : planItems(plan);
+  const discovery = discover(items[0] ?? {});
+  const commonSource = items.every(
+    (item) => discover(item).projectAgentsDir === discovery.projectAgentsDir,
+  )
+    ? discovery
+    : undefined;
   const details = (
     mode: BoundedMode,
     results: readonly SingleResult[] = [],
   ): SubagentDetails =>
-    buildDetails(call, mode, discovery, selection.scope, results);
+    buildDetails(call, mode, commonSource, selection.scope, results);
   if (trace.depth > limits.maxDepth)
     return errorResult(
       `Subagent delegation blocked at depth ${trace.depth}; hard maximum is ${limits.maxDepth}.`,
@@ -520,15 +558,14 @@ async function runCommand(
     );
   if (plan.kind === "invalid")
     return invalidPlanResult(plan, discovery.agents, details(plan.mode));
-  const agentNames = planItems(plan).map((item) => item.agent);
-  if (!(await approveProjectAgents(ctx, selection, discovery, agentNames)))
+  if (!(await approveProjectAgents(ctx, selection, discover, items)))
     return textResult(PROJECT_AGENTS_DECLINED, details(plan.kind));
 
   const models = await loadDelegationModels(ctx);
   const outcome = await runBoundedPlan(
     {
       defaultCwd: ctx.cwd,
-      agents: discovery.agents,
+      agentsFor: (item) => discover(item).agents,
       profiles,
       availableModels: models.availableModels,
       resolveModel: models.resolveModel,
@@ -598,7 +635,7 @@ async function interactiveCommand(
   const { limits } = env;
   const profiles = env.loadProfiles();
   const { selection, launch } = command;
-  const discovery = discoverAgents(ctx.cwd, selection.scope);
+  const discover = callDiscovery(ctx, selection.scope);
   if (trace.depth > limits.maxDepth)
     return managedError(
       call,
@@ -610,8 +647,7 @@ async function interactiveCommand(
       call,
       `Too many managed tasks (${requests.length}). Max is ${limits.maxChildrenPerCall}.`,
     );
-  const agentNames = requests.map((request) => request.agent);
-  if (!(await approveProjectAgents(ctx, selection, discovery, agentNames)))
+  if (!(await approveProjectAgents(ctx, selection, discover, requests)))
     return managedError(call, PROJECT_AGENTS_DECLINED);
 
   try {
@@ -626,7 +662,7 @@ async function interactiveCommand(
           runtime,
           launch.kind === "batch" ? `Task ${index + 1}` : request.agent,
           prepareManagedLaunch({
-            discovery,
+            discovery: discover(request),
             profiles,
             availableModelReferences: models.availableModels,
             resolveModel: models.resolveModel,

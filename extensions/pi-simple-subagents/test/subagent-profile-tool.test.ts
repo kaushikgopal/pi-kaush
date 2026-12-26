@@ -31,7 +31,7 @@ function makeTestExtensionDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "pi-subagent-tool-"));
   writeFileSync(
     join(dir, "profiles.yaml"),
-    "version: 1\nprofiles:\n  quick: { description: d, candidates: [{ model: p/m }] }\n  coder: { description: d, candidates: [{ model: p/m }] }\n  default: { description: d, candidates: [{ model: p/m }] }\n  thinker: { description: d, candidates: [{ model: p/m }] }\n  deep-thinker: { description: d, candidates: [{ model: p/m }] }\n",
+    "version: 1\nprofiles:\n  quick: { description: d, candidates: [{ model: p/m }, { model: p/n }] }\n  coder: { description: d, candidates: [{ model: p/m }] }\n  default: { description: d, candidates: [{ model: p/m }] }\n  thinker: { description: d, candidates: [{ model: p/m }] }\n  deep-thinker: { description: d, candidates: [{ model: p/m }] }\n",
   );
   copyFileSync(join(srcDir, "limits.json"), join(dir, "limits.json"));
   // Keep the mocked agent dir's ladder in sync: registration and call-time
@@ -76,6 +76,118 @@ function registerTestTool(): {
 }
 
 describe("subagent profile tool surface", () => {
+  function projectFixture() {
+    const { tool } = registerTestTool();
+    const cwd = mkdtempSync(join(tmpdir(), "subagent-project-"));
+    for (const name of ["one", "two"]) {
+      const dir = join(cwd, name, ".pi", "agents");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "local.md"),
+        `---\nname: local\ndescription: test\nmodel: missing-${name}\n---\nTest\n`,
+      );
+    }
+    const sources: string[] = [];
+    const run = (args: object, allow = true) =>
+      tool.execute(
+        "project",
+        { agentScope: "project", ...args },
+        undefined,
+        undefined,
+        {
+          cwd,
+          hasUI: true,
+          ui: {
+            confirm: async (_title: string, message: string) => {
+              sources.push(message);
+              return allow;
+            },
+          },
+          modelRegistry: {
+            refresh: async () => {},
+            getAvailable: () => [
+              { provider: "p", id: "m" },
+              { provider: "p", id: "n" },
+            ],
+          },
+          sessionManager: {
+            getSessionId: () => "root-session",
+            getEntries: () => [],
+          },
+        },
+      );
+    const tasks = ["one", "two"].map((name) => ({
+      agent: "local",
+      task: "test",
+      cwd: name,
+    }));
+    return { cwd, sources, run, tasks };
+  }
+
+  test("resolves project agents from absolute cwd only when scope permits", async () => {
+    const { run, cwd } = projectFixture();
+    const args = { agent: "local", task: "test", cwd: join(cwd, "one") };
+    const result = await run(args);
+    expect(result.details.projectAgentsDir).toBe(
+      join(cwd, "one", ".pi", "agents"),
+    );
+    expect(result.content[0].text).toContain('Model "missing-one"');
+    expect(
+      (await run({ ...args, agentScope: "user" })).content[0].text,
+    ).toContain("Unknown agent");
+  });
+
+  test("confirms each source and keeps same-name parallel agents distinct", async () => {
+    const { run, tasks, sources, cwd } = projectFixture();
+    const result = await run({ tasks });
+    expect(sources.join("\n")).toContain(join(cwd, "one", ".pi", "agents"));
+    expect(sources.join("\n")).toContain(join(cwd, "two", ".pi", "agents"));
+    expect(
+      result.details.results.map((r: { stderr: string }) => r.stderr),
+    ).toEqual([
+      expect.stringContaining('Model "missing-one"'),
+      expect.stringContaining('Model "missing-two"'),
+    ]);
+  });
+
+  test("interactive batch uses inherited and overridden cwd with approval override", async () => {
+    const { run, sources, tasks } = projectFixture();
+    const result = await run({
+      action: "interactive",
+      cwd: "one",
+      agentScope: "both",
+      confirmProjectAgents: false,
+      tasks: [{ agent: "local", task: "test" }, tasks[1]],
+    });
+    expect(sources).toEqual([]);
+    expect(result.content[0].text).toContain('Model "missing-one"');
+    expect(result.content[0].text).toContain('Model "missing-two"');
+  });
+
+  test.each(["chain", "interactive"])(
+    "honors denied project approval before %s launch",
+    async (mode) => {
+      const { run, tasks, sources, cwd } = projectFixture();
+      const result = await run(
+        mode === "chain" ? { chain: tasks } : { action: "interactive", tasks },
+        false,
+      );
+      expect(sources[0]).toContain(join(cwd, "one", ".pi", "agents"));
+      expect(result.content[0].text).toContain("not approved");
+    },
+  );
+
+  test("reports an unknown agent before trying profile candidates", async () => {
+    const { run } = projectFixture();
+    const result = await run({
+      agent: "missing",
+      task: "test",
+      profile: "quick",
+    });
+    expect(result.content[0].text).toContain('Unknown agent: "missing"');
+    expect(result.details.results[0].attempts).toBeUndefined();
+  });
+
   test("publishes profiles in every mode and renders the selected profile in brackets", () => {
     const { tool, handlers } = registerTestTool();
     expect(typeof handlers.session_shutdown).toBe("function");

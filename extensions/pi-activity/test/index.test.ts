@@ -186,15 +186,11 @@ test("ignores invalid and duplicate external events and unsubscribes on shutdown
   expect(h.setStatus).toHaveBeenCalledTimes(2);
 });
 
-test("shell approval denies execution; approved output never enters the wake", async () => {
+test("background shell runs without approval and excludes output from the wake", async () => {
   const h = setup();
-  h.confirm.mockResolvedValueOnce(false);
-  await expect(
-    h.run("background_shell", { command: "printf denied" }),
-  ).rejects.toThrow("Background command cancelled.");
-  expect(h.setStatus).not.toHaveBeenCalled();
-  expect(h.sendMessage).not.toHaveBeenCalled();
+  h.confirm.mockResolvedValue(false);
   await h.run("background_shell", { command: "printf secret-output; exit 7" });
+  expect(h.confirm).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(h.sendMessage).toHaveBeenCalledOnce());
   expect(h.sendMessage.mock.calls).toEqual([
     [
