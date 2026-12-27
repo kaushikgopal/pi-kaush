@@ -70,7 +70,10 @@ export default function verbatimCompaction(pi: ExtensionAPI): void {
 
   pi.on("before_agent_start", (event, ctx) => {
     speculation.invalidate();
-    state.currentObjective = truncateObjective(event.prompt.trim());
+    const prompt = (event as { prompt?: unknown }).prompt;
+    if (typeof prompt === "string") {
+      state.currentObjective = truncateObjective(prompt.trim());
+    }
     if (settings.enabled) speculation.consider(ctx, settings);
   });
 

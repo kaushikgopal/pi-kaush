@@ -690,6 +690,30 @@ describe("extension hook", () => {
     harness.turnEnd();
     await waitFor(() => harness.completeCalls() === 3);
   });
+
+  test("preserves objective and does not throw when before_agent_start fires for a custom message without prompt", async () => {
+    configureSmallFixture();
+    process.env.PI_VERBATIM_COMPACTION_SPECULATION_ENABLED = "true";
+    process.env.PI_VERBATIM_COMPACTION_SPECULATION_TRIGGER_RATIO = "0.7";
+    const harness = createHarness("4,4\n10,10");
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+    await waitFor(() => harness.completeCalls() === 1);
+    harness.beforeAgentStart("keep this objective");
+    await waitFor(() => harness.completeCalls() === 2);
+    expect(() =>
+      harness.beforeAgentStartCustom({
+        role: "custom",
+        customType: "intercom_message",
+        content: "background relay",
+        display: false,
+        timestamp: 3,
+      }),
+    ).not.toThrow();
+    await waitFor(() => harness.completeCalls() === 3);
+    expect(harness.plannerPrompts().at(-1)).toContain("keep this objective");
+    expect(harness.plannerPrompts().at(-1)).not.toContain("background relay");
+  });
 });
 
 describe("historical recall", () => {
@@ -1138,6 +1162,7 @@ function createHarness(
 ) {
   const handlers = new Map<string, (...args: any[]) => any>();
   let calls = 0;
+  const prompts: string[] = [];
   let branch: SessionEntry[] = [];
   const entries = () => branch;
   const toolModel = {
@@ -1150,8 +1175,10 @@ function createHarness(
     modelRegistry: {
       hasConfiguredAuth: () => true,
       find: () => selectedModel,
-      complete: async () => {
+      complete: async (_model: unknown, context: any) => {
         calls += 1;
+        const firstPart = context?.messages?.[0]?.content?.[0];
+        if (typeof firstPart?.text === "string") prompts.push(firstPart.text);
         return Array.isArray(output)
           ? assistantToolResponse(output)
           : assistantResponse(output, stopReason);
@@ -1203,7 +1230,13 @@ function createHarness(
     },
     beforeAgentStart(prompt: string) {
       handlers.get("before_agent_start")?.(
-        { type: "before_agent_start", prompt },
+        { type: "before_agent_start", messageType: "user", prompt },
+        ctx,
+      );
+    },
+    beforeAgentStartCustom(message: unknown) {
+      handlers.get("before_agent_start")?.(
+        { type: "before_agent_start", messageType: "custom", message },
         ctx,
       );
     },
@@ -1256,6 +1289,7 @@ function createHarness(
     },
     appended,
     completeCalls: () => calls,
+    plannerPrompts: () => prompts,
   };
 }
 
