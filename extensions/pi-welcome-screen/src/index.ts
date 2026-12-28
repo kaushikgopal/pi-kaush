@@ -17,6 +17,8 @@ import {
   type Container,
   Spacer,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
@@ -29,7 +31,11 @@ const MAX_GRID_COLUMN_WIDTH = 60;
 const GRID_COLUMN_GAP = 4;
 const MAX_LIST_ROWS_PER_COLUMN = 6;
 const MIN_LIST_COLUMN_WIDTH = 22;
+// Narrowest cell an open list may truncate to when splitting a tall column.
+const MIN_TRUNCATED_CELL_WIDTH = 14;
 const LIST_COLUMN_GAP = 2;
+// Space between collapsed headings and an open list beside them.
+const OPEN_PANEL_GAP = 2;
 const RESOURCE_POLL_INTERVAL_MS = 50;
 const MAX_RESOURCE_RETRIES = 3;
 const LAYOUT_NOTICE =
@@ -42,13 +48,34 @@ const PI_BRAND_BLUE = rgbColor(79, 142, 179);
 const PI_BRAND_YELLOW = rgbColor(234, 182, 93);
 const ANSI_RESET = "\x1b[0m";
 
-type WelcomeSection = "Context" | "Skills" | "Prompts" | "Extensions";
+export type WelcomeSection = "Context" | "Skills" | "Prompts" | "Extensions";
 const WELCOME_SECTIONS: readonly WelcomeSection[] = [
   "Context",
   "Skills",
   "Prompts",
   "Extensions",
 ];
+
+/**
+ * Expanded shows every list, like Pi's own Ctrl+O resource view. Collapsed
+ * keeps the grid but shows each heading with a count; clicking a heading opens
+ * that one section below the grid.
+ */
+export interface WelcomeView {
+  expanded: boolean;
+  open?: WelcomeSection;
+}
+
+const EXPANDED_VIEW: WelcomeView = { expanded: true };
+const COLLAPSED_BADGE = "✗";
+
+/** A clickable collapsed heading: zero-based row and [start, end) columns. */
+export interface SectionToggle {
+  section: WelcomeSection;
+  row: number;
+  start: number;
+  end: number;
+}
 
 export interface WelcomeResources {
   context: string[];
@@ -1009,6 +1036,45 @@ function restoreResourcePanel(bridge: ResourceBridge): void {
   }
 }
 
+/**
+ * The container that holds the custom header: inside Pi 0.84's document
+ * container, or the first TUI child in the flat 0.80–0.83 layout.
+ */
+function findHeaderContainer(
+  tui: TUI,
+  header: Component,
+): ResourcePanel | undefined {
+  const first = tui.children[0];
+  const candidates = isResourcePanel(first) ? [first.children[0], first] : [];
+  return candidates.find(
+    (candidate): candidate is ResourcePanel =>
+      isResourcePanel(candidate) && candidate.children.includes(header),
+  );
+}
+
+/** Pi's fullscreen `Model scope:` row after the header, and its spacer. */
+function findModelScopeRows(
+  container: ResourcePanel,
+  header: Component,
+): RemovedResourceChild[] {
+  const children = container.children;
+  const start = children.indexOf(header);
+  const index = children.findIndex(
+    (child, position) =>
+      position > start &&
+      !(child instanceof Spacer) &&
+      stripAnsi(child.render(80).join(" ")).trim().startsWith("Model scope:"),
+  );
+  if (index === -1) return [];
+  const rows = [
+    { component: children[index] as Component, originalIndex: index },
+  ];
+  const next = children[index + 1];
+  if (next instanceof Spacer)
+    rows.push({ component: next, originalIndex: index + 1 });
+  return rows;
+}
+
 function centerBlockLine(
   line: string,
   blockWidth: number,
@@ -1169,11 +1235,24 @@ function appendColumnRows(
       : desiredColumns;
   const columnCount = Math.min(requestedColumns, fittingColumns);
 
+  appendColumnCells(lines, items, theme, columnWidth, columnCount, itemColor);
+}
+
+/** Lays items out top-to-bottom in exactly `columnCount` equal columns. */
+function appendColumnCells(
+  lines: string[],
+  items: string[],
+  theme: Theme,
+  columnWidth: number,
+  columnCount: number,
+  itemColor?: ItemColor,
+): void {
   if (columnCount === 1) {
     appendSingleColumnRows(lines, items, theme, columnWidth, itemColor);
     return;
   }
 
+  const listWidth = Math.max(1, columnWidth - 2);
   const rowsPerColumn = Math.ceil(items.length / columnCount);
   const cellWidths = getColumnWidths(listWidth, columnCount);
 
@@ -1192,6 +1271,53 @@ function appendColumnRows(
     lines.push(`  ${cells.join(" ".repeat(LIST_COLUMN_GAP))}`.trimEnd());
   }
 }
+/**
+ * Columns as wide as the longest label rather than stretched across the
+ * width, so an open panel keeps the grid's spacing. When full labels would
+ * force a long list into one tall column, cells shrink to typical label
+ * widths and only the outliers truncate.
+ */
+function appendFittedColumns(
+  lines: string[],
+  items: string[],
+  theme: Theme,
+  width: number,
+  itemColor?: ItemColor,
+): void {
+  const labelWidths = items.map((item) => visibleWidth(`• ${item}`));
+  const fittingColumns = (cellWidth: number) =>
+    Math.max(
+      1,
+      Math.floor((width - 2 + LIST_COLUMN_GAP) / (cellWidth + LIST_COLUMN_GAP)),
+    );
+  const desiredColumns = Math.ceil(items.length / MAX_LIST_ROWS_PER_COLUMN);
+
+  const fullCellWidth = Math.max(MIN_LIST_COLUMN_WIDTH, ...labelWidths);
+  const truncate = desiredColumns > 1 && fittingColumns(fullCellWidth) === 1;
+  const sortedWidths = [...labelWidths].sort((left, right) => left - right);
+  const typicalCellWidth = Math.max(
+    MIN_LIST_COLUMN_WIDTH,
+    sortedWidths[Math.floor((sortedWidths.length - 1) * 0.75)] ?? 0,
+  );
+  // Halving a tall list beats full names: when truncating, allow two narrow
+  // columns even where two typical cells would not fit.
+  const canSplit = width - 2 >= 2 * MIN_TRUNCATED_CELL_WIDTH + LIST_COLUMN_GAP;
+  const cellWidth = truncate ? typicalCellWidth : fullCellWidth;
+  const columns = Math.min(
+    desiredColumns,
+    truncate && canSplit
+      ? Math.max(2, fittingColumns(cellWidth))
+      : fittingColumns(cellWidth),
+  );
+  // Truncated cells share the whole width so as few labels as possible clip.
+  const fittedWidth = truncate
+    ? width
+    : Math.min(
+        width,
+        2 + columns * cellWidth + (columns - 1) * LIST_COLUMN_GAP,
+      );
+  appendColumnCells(lines, items, theme, fittedWidth, columns, itemColor);
+}
 
 function appendSection(
   lines: string[],
@@ -1199,20 +1325,18 @@ function appendSection(
   body: string[],
   theme: Theme,
   columnWidth: number,
-  layout: "single" | "columns",
+  layout: "single" | "columns" | "fitted",
   sharedColumnCount?: 2 | 3,
   itemColor?: ItemColor,
 ): void {
+  if (body.length === 0) return;
   if (lines.length > 0) lines.push("");
   lines.push(theme.fg("mdHeading", `[${title}]`));
 
-  if (body.length === 0) {
-    lines.push(theme.fg("dim", "  (none)"));
-    return;
-  }
-
   if (layout === "single")
     appendSingleColumnRows(lines, body, theme, columnWidth, itemColor);
+  else if (layout === "fitted")
+    appendFittedColumns(lines, body, theme, columnWidth, itemColor);
   else
     appendColumnRows(
       lines,
@@ -1231,16 +1355,13 @@ function appendExtensionsSection(
   sourceExtensionNames: string[] | undefined,
   theme: Theme,
   columnWidth: number,
-  sharedColumnCount: 2 | 3,
+  sharedColumnCount: 2 | 3 | undefined,
   health?: ExtensionHealthMap,
+  fitColumns = false,
 ): void {
+  if (extensions.length === 0) return;
   if (lines.length > 0) lines.push("");
   lines.push(theme.fg("mdHeading", "[Extensions]"));
-
-  if (extensions.length === 0) {
-    lines.push(theme.fg("dim", "  (none)"));
-    return;
-  }
 
   const packageExtensions = new Set(
     // Keep direct callers that provide only `extensions` backward compatible.
@@ -1273,7 +1394,9 @@ function appendExtensionsSection(
   for (const [index, group] of groups.entries()) {
     if (index > 0) lines.push("");
     lines.push(theme.fg("muted", `  ${group.title}`));
-    if (group.multiColumn) {
+    if (group.multiColumn && fitColumns) {
+      appendFittedColumns(lines, group.items, theme, columnWidth);
+    } else if (group.multiColumn) {
       appendColumnRows(
         lines,
         group.items,
@@ -1330,8 +1453,10 @@ function appendResourceSection(
   resources: WelcomeResources,
   theme: Theme,
   columnWidth: number,
-  sharedColumnCount: 2 | 3,
+  sharedColumnCount: 2 | 3 | undefined,
   health?: ExtensionHealthMap,
+  /** Size list columns to their labels, for the full-width open panel. */
+  fitColumns = false,
 ): void {
   if (title === "Extensions") {
     appendExtensionsSection(
@@ -1343,6 +1468,7 @@ function appendResourceSection(
       columnWidth,
       sharedColumnCount,
       health,
+      fitColumns,
     );
     return;
   }
@@ -1357,13 +1483,13 @@ function appendResourceSection(
     Skills: {
       body: resources.skills,
       projectEntries: new Set(resources.projectSkills ?? []),
-      layout: "columns" as const,
+      layout: fitColumns ? ("fitted" as const) : ("columns" as const),
       columnCount: sharedColumnCount,
     },
     Prompts: {
       body: resources.prompts,
       projectEntries: new Set(resources.projectPrompts ?? []),
-      layout: "columns" as const,
+      layout: fitColumns ? ("fitted" as const) : ("columns" as const),
       columnCount: undefined,
     },
   };
@@ -1379,6 +1505,155 @@ function appendResourceSection(
     section.columnCount,
     (item) => (section.projectEntries.has(item) ? "muted" : "dim"),
   );
+}
+function sectionItemCount(
+  title: WelcomeSection,
+  resources: WelcomeResources,
+): number {
+  const bodies: Record<WelcomeSection, string[]> = {
+    Context: resources.context,
+    Skills: resources.skills,
+    Prompts: resources.prompts,
+    Extensions: resources.extensions,
+  };
+  return bodies[title].length;
+}
+
+function collapsedHeading(
+  title: WelcomeSection,
+  resources: WelcomeResources,
+  theme: Theme,
+  view: WelcomeView,
+): string {
+  const badgeColor = view.open === title ? "accent" : "dim";
+  return `${theme.fg("mdHeading", `[${title}]`)} ${theme.fg(badgeColor, `${COLLAPSED_BADGE} ${sectionItemCount(title, resources)}`)}`;
+}
+
+/** An open section's list without its heading, which the caller draws. */
+function renderOpenSection(
+  title: WelcomeSection,
+  resources: WelcomeResources,
+  theme: Theme,
+  width: number,
+  health?: ExtensionHealthMap,
+): string[] {
+  const section: string[] = [];
+  appendResourceSection(
+    section,
+    title,
+    resources,
+    theme,
+    width,
+    undefined,
+    health,
+    true,
+  );
+  return section.slice(1);
+}
+
+/**
+ * Collapsed headings in one column. An open section's list sits beside its
+ * heading when that is no taller than placing it directly beneath; flagged
+ * packages follow at the base.
+ */
+function renderCollapsedResources(
+  resources: WelcomeResources,
+  theme: Theme,
+  width: number,
+  view: WelcomeView,
+  health?: ExtensionHealthMap,
+): string[] {
+  const headings = WELCOME_SECTIONS.filter(
+    (title) => sectionItemCount(title, resources) > 0,
+  ).map((title) => ({
+    title,
+    line: collapsedHeading(title, resources, theme, view),
+  }));
+  const headingLines = headings.map(({ line }) => line);
+  const openIndex = headings.findIndex(({ title }) => title === view.open);
+  let lines = headingLines;
+
+  if (view.open && openIndex !== -1) {
+    const below = renderOpenSection(view.open, resources, theme, width, health);
+    const belowHeight =
+      headings.length +
+      below.length +
+      (openIndex < headings.length - 1 ? 1 : 0);
+    const headingWidth = Math.max(
+      ...headingLines.map((line) => visibleWidth(line)),
+    );
+    const sideWidth = width - headingWidth - OPEN_PANEL_GAP;
+    const side =
+      sideWidth >= MIN_LIST_COLUMN_WIDTH
+        ? renderOpenSection(view.open, resources, theme, sideWidth, health)
+        : undefined;
+
+    // Beside the heading wins ties, which keeps the other headings in place,
+    // but never at the cost of clipping more labels than the wider panel.
+    const clipped = (panel: string[]) => panel.join("").split("…").length - 1;
+    if (
+      side &&
+      Math.max(headings.length, openIndex + side.length) <= belowHeight &&
+      clipped(side) <= clipped(below)
+    ) {
+      const rowCount = Math.max(headings.length, openIndex + side.length);
+      lines = Array.from({ length: rowCount }, (_, row) => {
+        const panelLine = side[row - openIndex];
+        const heading = headingLines[row] ?? "";
+        return panelLine === undefined
+          ? heading
+          : padToWidth(heading, headingWidth) +
+              " ".repeat(OPEN_PANEL_GAP) +
+              panelLine;
+      });
+    } else {
+      const rest = headingLines.slice(openIndex + 1);
+      lines = [
+        ...headingLines.slice(0, openIndex + 1),
+        ...below,
+        ...(rest.length > 0 ? ["", ...rest] : []),
+      ];
+    }
+  }
+
+  // The open Extensions panel already colors its own flagged packages.
+  if (view.open !== "Extensions") {
+    const flagged = (
+      resources.packageExtensions ??
+      resources.vendoredExtensions ??
+      []
+    ).filter((name) => {
+      const severity = health?.get(name)?.severity;
+      return severity !== undefined && severity !== "ok";
+    });
+    if (flagged.length > 0) {
+      lines = [...lines, ""];
+      appendHealthRows(lines, flagged, theme, width, health);
+    }
+  }
+  return lines;
+}
+
+/** Locates collapsed headings in rendered lines so clicks can toggle them. */
+export function findSectionToggles(lines: readonly string[]): SectionToggle[] {
+  const toggles: SectionToggle[] = [];
+  lines.forEach((line, row) => {
+    if (!line.includes(COLLAPSED_BADGE)) return;
+    const plain = stripAnsi(line);
+    for (const section of WELCOME_SECTIONS) {
+      const match = new RegExp(`\\[${section}\\] ${COLLAPSED_BADGE} \\d+`).exec(
+        plain,
+      );
+      if (match)
+        toggles.push({
+          section,
+          row,
+          start: match.index,
+          end: match.index + match[0].length,
+        });
+    }
+  });
+  return toggles;
 }
 
 function renderResourceColumn(
@@ -1438,20 +1713,57 @@ function renderGridWelcome(
   columnWidth: number,
   columnCount: 2 | 3,
   health?: ExtensionHealthMap,
+  view: WelcomeView = EXPANDED_VIEW,
 ): string[] {
+  if (!view.expanded) {
+    const layoutWidth =
+      columnWidth * columnCount + GRID_COLUMN_GAP * (columnCount - 1);
+    if (columnCount === 2)
+      return [
+        "",
+        ...renderBrandColumn(theme, layoutWidth),
+        "",
+        ...renderCollapsedResources(
+          resources,
+          theme,
+          layoutWidth,
+          view,
+          health,
+        ),
+      ];
+    // The brand keeps its own column and stays top-aligned, so opening a
+    // section never moves the logo.
+    const brand = renderBrandColumn(theme, columnWidth);
+    const resourceWidth = layoutWidth - columnWidth - GRID_COLUMN_GAP;
+    const area = renderCollapsedResources(
+      resources,
+      theme,
+      resourceWidth,
+      view,
+      health,
+    );
+    return Array.from(
+      { length: Math.max(brand.length, area.length) },
+      (_, row) =>
+        `${padToWidth(brand[row] ?? "", columnWidth)}${" ".repeat(GRID_COLUMN_GAP)}${area[row] ?? ""}`.trimEnd(),
+    );
+  }
+
   const sharedColumnCount = getSharedMultiColumnCount(resources, columnWidth);
   const topAlignedColumns = GRID_COLUMNS[columnCount].map((items) =>
-    items.flatMap((item, index) => [
-      ...(index > 0 ? [""] : []),
-      ...renderGridItem(
-        item,
-        resources,
-        theme,
-        columnWidth,
-        sharedColumnCount,
-        health,
-      ),
-    ]),
+    items
+      .map((item) =>
+        renderGridItem(
+          item,
+          resources,
+          theme,
+          columnWidth,
+          sharedColumnCount,
+          health,
+        ),
+      )
+      .filter((block) => block.length > 0)
+      .flatMap((block, index) => [...(index > 0 ? [""] : []), ...block]),
   );
   const rowCount = Math.max(
     ...topAlignedColumns.map((column) => column.length),
@@ -1493,6 +1805,7 @@ function renderStackedWelcome(
   columnWidth: number,
   notice?: string,
   health?: ExtensionHealthMap,
+  view: WelcomeView = EXPANDED_VIEW,
 ): string[] {
   const lines = ["", ...renderBrandColumn(theme, columnWidth)];
   if (notice) {
@@ -1504,7 +1817,15 @@ function renderStackedWelcome(
   if (resources)
     lines.push(
       "",
-      ...renderResourceColumn(resources, theme, columnWidth, health),
+      ...(view.expanded
+        ? renderResourceColumn(resources, theme, columnWidth, health)
+        : renderCollapsedResources(
+            resources,
+            theme,
+            columnWidth,
+            view,
+            health,
+          )),
     );
   lines.push("");
   return lines;
@@ -1527,6 +1848,7 @@ export function renderCenteredWelcome(
   width: number,
   notice?: string,
   health?: ExtensionHealthMap,
+  view: WelcomeView = EXPANDED_VIEW,
 ): string[] {
   if (width <= 0) return [];
   const sidePadding = Math.min(
@@ -1551,8 +1873,22 @@ export function renderCenteredWelcome(
   );
   const lines =
     columnCount !== 1 && resources
-      ? renderGridWelcome(resources, theme, columnWidth, columnCount, health)
-      : renderStackedWelcome(resources, theme, layoutWidth, notice, health);
+      ? renderGridWelcome(
+          resources,
+          theme,
+          columnWidth,
+          columnCount,
+          health,
+          view,
+        )
+      : renderStackedWelcome(
+          resources,
+          theme,
+          layoutWidth,
+          notice,
+          health,
+          view,
+        );
 
   return lines.map((line) =>
     line ? leftPadding + truncateToWidth(line, layoutWidth, "") : "",
@@ -1574,6 +1910,13 @@ class WelcomeHeader implements Component {
   ) => void;
   private health: ExtensionHealthMap | undefined;
   private healthCheckStarted = false;
+  // Pi 1.0 calls setExpanded right after mounting the header. Older Pi never
+  // does, so default to the full view and keep its lists reachable.
+  private view: WelcomeView = EXPANDED_VIEW;
+  // Kept apart from `bridges`: that container holds this header, so
+  // invalidating it from invalidate() would recurse.
+  private modelScopeBridge: ResourceBridge | undefined;
+  private toggles: SectionToggle[] = [];
   private healthController: AbortController | undefined;
 
   constructor(
@@ -1598,6 +1941,34 @@ class WelcomeHeader implements Component {
   ): void {
     if (this.disposed) return;
 
+    if (!this.tryCaptureResources() && attempt === 0) {
+      this.tui.requestRender(forceInitialRender);
+    }
+
+    // Keep watching briefly after capture. On /reload Pi can rebuild its native
+    // resource children after session_start; a later snapshot must replace the
+    // stale generation rather than appearing below the custom summary.
+    if (attempt < MAX_RESOURCE_RETRIES) {
+      this.resourceReadyTimer = setTimeout(
+        () => this.captureResourcesWhenReady(false, attempt + 1),
+        RESOURCE_POLL_INTERVAL_MS,
+      );
+      return;
+    }
+
+    this.resourceReadyTimer = undefined;
+    if (!this.sawResourcePanel) {
+      this.notice = LAYOUT_NOTICE;
+      this.clearRenderCache();
+      this.tui.requestRender(false);
+    }
+  }
+
+  /**
+   * Replaces Pi's resource rows once their snapshot is complete. Returns
+   * false and leaves the panel untouched while discovery is still filling it.
+   */
+  private tryCaptureResources(): boolean {
     let panel: ResourcePanel | undefined;
     let snapshot: ResourcePanelSnapshot | undefined;
     try {
@@ -1635,38 +2006,34 @@ class WelcomeHeader implements Component {
     const resourcePanelIsComplete = Boolean(
       candidateResources?.extensions.some(isWelcomeScreenExtension),
     );
-    if (resourcePanelIsComplete && panel && snapshot) {
-      this.bridges.set(
-        panel,
-        removeKnownResourceChildren(panel, snapshot.knownChildren),
-      );
-      this.resources = candidateResources;
-      if (candidateResources) this.startHealthCheck(candidateResources);
-      this.notice = undefined;
-      this.clearRenderCache();
-      // The document height changed. Force a redraw so retained diagnostics or
-      // third-party rows cannot leave stale content below the custom header.
-      this.tui.requestRender(true);
-    } else if (attempt === 0) {
-      this.tui.requestRender(forceInitialRender);
-    }
+    if (!resourcePanelIsComplete || !panel || !snapshot) return false;
 
-    // Keep watching briefly after capture. On /reload Pi can rebuild its native
-    // resource children after session_start; a later snapshot must replace the
-    // stale generation rather than appearing below the custom summary.
-    if (attempt < MAX_RESOURCE_RETRIES) {
-      this.resourceReadyTimer = setTimeout(
-        () => this.captureResourcesWhenReady(false, attempt + 1),
-        RESOURCE_POLL_INTERVAL_MS,
-      );
-      return;
-    }
+    this.bridges.set(
+      panel,
+      removeKnownResourceChildren(panel, snapshot.knownChildren),
+    );
+    this.hideModelScopeNotice();
+    this.resources = candidateResources;
+    if (candidateResources) this.startHealthCheck(candidateResources);
+    this.notice = undefined;
+    this.clearRenderCache();
+    // The document height changed. Force a redraw so retained diagnostics or
+    // third-party rows cannot leave stale content below the custom header.
+    this.tui.requestRender(true);
+    return true;
+  }
 
-    this.resourceReadyTimer = undefined;
-    if (!this.sawResourcePanel) {
-      this.notice = LAYOUT_NOTICE;
-      this.clearRenderCache();
-      this.tui.requestRender(false);
+  /** Hides Pi's fullscreen `Model scope:` row beneath the header, once. */
+  private hideModelScopeNotice(): void {
+    try {
+      const container = findHeaderContainer(this.tui, this);
+      if (this.modelScopeBridge || !container) return;
+      const removedChildren = findModelScopeRows(container, this);
+      for (const { component } of removedChildren)
+        container.removeChild(component);
+      this.modelScopeBridge = { panel: container, removedChildren };
+    } catch {
+      // An unexpected header shape leaves Pi's row in place.
     }
   }
 
@@ -1717,7 +2084,39 @@ class WelcomeHeader implements Component {
     );
   }
 
+  /** Pi's Ctrl+O (`app.tools.expand`) toggle, shared with tool output. */
+  setExpanded(expanded: boolean): void {
+    if (this.view.expanded === expanded && !this.view.open) return;
+    this.view = { expanded };
+    this.clearRenderCache();
+    this.tui.requestRender();
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.button !== "left") return undefined;
+    const toggle = this.toggles.find(
+      ({ row, start, end }) =>
+        row === event.y && event.x >= start && event.x < end,
+    );
+    if (!toggle) return undefined;
+    // Claim the press too: Pi only sends the click to its press target.
+    if (event.type === "press" || event.type === "release")
+      return { handled: true, render: false };
+    if (event.type !== "click") return undefined;
+    this.view = {
+      expanded: false,
+      ...(this.view.open === toggle.section ? {} : { open: toggle.section }),
+    };
+    this.clearRenderCache();
+    return { handled: true, render: true };
+  }
+
   render(width: number): string[] {
+    // Pi redraws the header just before the resource rows it fills in after
+    // session_start, so capturing here swaps them in the same frame instead
+    // of flashing the native list until the next poll.
+    if (!this.resources && this.resourceReadyTimer && !this.disposed)
+      this.tryCaptureResources();
     if (this.cachedLines && this.cachedWidth === width) {
       return this.cachedLines;
     }
@@ -1729,7 +2128,10 @@ class WelcomeHeader implements Component {
       width,
       this.notice,
       this.health,
+      this.view,
     );
+    this.toggles =
+      resources && !this.view.expanded ? findSectionToggles(lines) : [];
     if (resources) {
       this.cachedWidth = width;
       this.cachedLines = lines;
@@ -1747,6 +2149,7 @@ class WelcomeHeader implements Component {
     this.disposed = true;
     this.healthController?.abort();
     if (this.resourceReadyTimer) clearTimeout(this.resourceReadyTimer);
+    if (this.modelScopeBridge) restoreResourcePanel(this.modelScopeBridge);
     for (const bridge of this.bridges.values()) restoreResourcePanel(bridge);
   }
 }
