@@ -31,6 +31,7 @@ interface Options {
   herdrLabel?: string;
   /** Earlier user prompts already in the session branch. */
   history?: string[];
+  cwd?: string;
 }
 
 function setup(options: Options = {}) {
@@ -79,7 +80,9 @@ function setup(options: Options = {}) {
     };
     const answers: Record<string, unknown> = {};
     for (const [key, question] of Object.entries<any>(context.questions)) {
-      const word = /"(.+?)"/.exec(question.instructions)?.[1] ?? "";
+      const word = (
+        /"(.+?)"/.exec(question.instructions)?.[1] ?? ""
+      ).toLowerCase();
       const p = decision === "unsure" ? 0.1 : (scores[word] ?? 0.1);
       answers[key] = { type: "bool", probability: p };
     }
@@ -99,7 +102,7 @@ function setup(options: Options = {}) {
   );
   const ctx = {
     mode: options.mode ?? "tui",
-    cwd: "/work/api",
+    cwd: options.cwd ?? "/work/api",
     sessionManager: {
       getBranch: () =>
         (options.history ?? []).map((text) => ({
@@ -159,7 +162,7 @@ test("Flash-Lite names the session first", async () => {
   });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Postgres orders lock");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
   expect(t.asked).toEqual([FLASH_LITE]);
   expect(t.classify).not.toHaveBeenCalled();
 });
@@ -197,7 +200,7 @@ test("without Google, the cheapest small model you're logged into is used", asyn
   const t = setup({ chat: { [HAIKU]: "Postgres Lock Debugging" } });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Postgres Lock Debugging");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock debugging");
 });
 
 test("an unsure decision model hands off to the next model", async () => {
@@ -207,7 +210,7 @@ test("an unsure decision model hands off to the next model", async () => {
   });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Orders table lock");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("orders table lock");
 });
 
 test("naming gives up after three failed requests", async () => {
@@ -232,7 +235,7 @@ test("the profiles.yaml entry goes first", async () => {
   await t.emit("session_start");
   await t.prompt();
   expect(t.asked).toEqual([HAIKU]);
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Haiku title here");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("haiku title here");
 });
 
 test("an unusable profiles.yaml entry is skipped without a request", async () => {
@@ -250,13 +253,13 @@ test("an invalid profiles.yaml falls back to the built-in order", async () => {
   const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Postgres orders lock");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
 });
 
 test("a resumed unnamed session is named from its first prompt", async () => {
   const t = setup({
-    history: ["hi", "plan year-end tax moves and HSA"],
-    chat: { [FLASH_LITE]: "Year-End Tax Planning" },
+    history: ["hi", "rotate the staging TLS certificates before Friday"],
+    chat: { [FLASH_LITE]: "Staging TLS Rotation" },
   });
   const user = vi.fn();
   t.streamSimple.mockImplementation((model, context: any) => {
@@ -264,14 +267,16 @@ test("a resumed unnamed session is named from its first prompt", async () => {
     return {
       result: async () => ({
         stopReason: "stop",
-        content: [{ type: "text", text: "Year-End Tax Planning" }],
+        content: [{ type: "text", text: "Staging TLS Rotation" }],
       }),
     };
   });
   await t.emit("session_start", { reason: "resume" });
   await t.prompt("now check the Q4 estimated payment");
-  expect(user.mock.calls[0]?.[0]).toContain("plan year-end tax moves");
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Year-End Tax Planning");
+  expect(user.mock.calls[0]?.[0]).toContain(
+    "rotate the staging TLS certificates",
+  );
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("staging tls rotation");
 });
 
 test("a fork replaces its inherited name from the fork's first prompt", async () => {
@@ -289,7 +294,7 @@ test("a fork replaces its inherited name from the fork's first prompt", async ()
   await t.emit("session_start", { reason: "fork" });
   await t.prompt();
   expect(user.mock.calls[0]?.[0]).toContain("postgres queries");
-  expect(t.pi.getSessionName()).toBe("Postgres orders lock");
+  expect(t.pi.getSessionName()).toBe("postgres orders lock");
 });
 
 test("a /name inside a fork wins over naming", async () => {
@@ -324,7 +329,7 @@ test("a failed attempt is not repeated on later prompts", async () => {
 
 test("a manually named session never calls a model", async () => {
   const t = setup({
-    name: "tax estimations",
+    name: "Release Checklist",
     chat: { [FLASH_LITE]: "unused" },
   });
   await t.emit("session_start");
@@ -349,7 +354,7 @@ test("short prompts wait for the first prompt with real words", async () => {
   await t.prompt("hi");
   expect(t.streamSimple).not.toHaveBeenCalled();
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("Postgres orders lock");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
 });
 
 test("headless runs never spend a request", async () => {
@@ -375,7 +380,7 @@ test("in Herdr a numbered tab gets Pi's title", async () => {
   await t.prompt();
   expect(t.exec).toHaveBeenLastCalledWith(
     "herdr",
-    ["tab", "rename", "w1:t2", "π - Postgres orders lock - api"],
+    ["tab", "rename", "w1:t2", "π - postgres orders lock - api"],
     { timeout: 1000 },
   );
 });
@@ -391,4 +396,45 @@ test("in Herdr a hand-labelled tab is left alone", async () => {
   await t.prompt();
   expect(t.exec).toHaveBeenCalledTimes(1);
   expect(t.exec.mock.calls[0]?.[1]).toEqual(["tab", "get", "w1:t2"]);
+});
+
+test("generated names are lowercase, acronyms included", async () => {
+  const t = setup({ chat: { [FLASH_LITE]: "API PR Review for iOS" } });
+  await t.emit("session_start");
+  await t.prompt("review the API PR for the iOS client");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("api pr review for ios");
+});
+
+test("decision-model names are lowercase too", async () => {
+  const t = setup({ decision: "ok", chat: { [FLASH_LITE]: "error" } });
+  await t.emit("session_start");
+  await t.prompt(
+    "my Postgres queries are hanging, there's a lock on the Orders table",
+  );
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock orders");
+});
+
+test("names typed with /name keep their case", async () => {
+  const t = setup({ chat: { [FLASH_LITE]: "unused" } });
+  await t.emit("session_start");
+  t.pi.setSessionName("API Migration Q3");
+  await t.prompt();
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.getSessionName()).toBe("API Migration Q3");
+});
+
+test("in Herdr the folder name keeps its case", async () => {
+  vi.stubEnv("HERDR_ENV", "1");
+  vi.stubEnv("HERDR_TAB_ID", "w1:t2");
+  const t = setup({
+    cwd: "/work/MyApp",
+    chat: { [FLASH_LITE]: "Postgres Orders Lock" },
+  });
+  await t.emit("session_start");
+  await t.prompt();
+  expect(t.exec).toHaveBeenLastCalledWith(
+    "herdr",
+    ["tab", "rename", "w1:t2", "π - postgres orders lock - MyApp"],
+    { timeout: 1000 },
+  );
 });

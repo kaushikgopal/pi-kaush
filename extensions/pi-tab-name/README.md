@@ -1,6 +1,6 @@
 # pi-tab-name
 
-Five tabs called `π - api` tell you nothing. This extension names an unnamed Pi session once, from your first real prompt, so the tab reads `π - Postgres Orders Lock - api`. It needs no setup: it uses the cheapest small model you're already logged into.
+Five tabs called `π - api` tell you nothing. This extension names an unnamed Pi session once, from your first real prompt, so the tab reads `π - postgres orders lock - api`. It needs no setup: it uses the cheapest small model you're already logged into.
 
 ## Install
 
@@ -32,7 +32,7 @@ A skipped model costs no request. A model that errors, takes longer than 2.5 sec
 
 Your prompt is sent as quoted text, so instructions inside it, like "just reply ok", don't become the name.
 
-A name you set with `/name` always wins, including inside a fork. If the session already has one, no model is called. If you run `/name` while naming is in progress, the generated name is dropped.
+Generated names are all lowercase, acronyms included, so `api pr review` reads apart from a name you typed. A name you set with `/name` keeps its case and always wins, including inside a fork. If the session already has one, no model is called. If you run `/name` while naming is in progress, the generated name is dropped.
 
 Nothing runs in print mode, JSON mode or subagents.
 

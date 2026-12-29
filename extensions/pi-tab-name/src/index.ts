@@ -124,7 +124,9 @@ export default function tabName(pi: ExtensionAPI) {
       ).catch(() => undefined);
       if (signal.aborted || !unnamed()) return;
       if (name) {
-        pi.setSessionName(name);
+        // Every generated name is lowercase, acronyms included, so it reads
+        // apart from names typed with /name, which keep their case.
+        pi.setSessionName(name.toLowerCase());
         return;
       }
     }
