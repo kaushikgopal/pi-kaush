@@ -1,0 +1,108 @@
+/**
+ * Pure naming rules: which words a prompt offers, which ones the decision
+ * model chose, whether a chat model's answer is a usable title, and when a
+ * Herdr tab label is still the default.
+ */
+
+export const PROMPT_CHARS = 500;
+export const MAX_CANDIDATES = 40;
+export const MIN_WORDS = 2;
+export const PICK_COUNT = 3;
+export const PICK_THRESHOLD = 0.5;
+export const MAX_TITLE_WORDS = 6;
+export const MAX_TITLE_CHARS = 50;
+
+const STOPWORDS = new Set(
+  `a about above after again all also am an and any are as at be because been
+  before being below between both but by can could did do does doing done down
+  during each either else even ever every few for from further get gets getting
+  give go going gonna got had has have having he her here hers him his how i if
+  in into is it its it's i'm i've i'll i'd just know let let's like look make
+  me might more most much must my need no nor not now of off ok okay on once
+  only or other our ours out over own please pls really same see she should
+  so some something still such sure take than thank thanks that that's the
+  their them then there there's these they thing things think this those
+  through to too try under until up us use very via wanna want was we we're
+  well were what what's when where which while who why will with would yes yet
+  you your yours you're can't don't doesn't isn't won't wouldn't shouldn't
+  couldn't hey hi hello help maybe actually basically`.split(/\s+/),
+);
+
+export interface Candidate {
+  /** Word as it first appears in the prompt. */
+  text: string;
+  /** Position of its first appearance, used to keep prompt order. */
+  index: number;
+}
+
+/** The part of a prompt the user typed, without expanded skill bodies or URLs. */
+export function promptText(prompt: string): string {
+  return prompt
+    .replace(/<skill\b[^>]*>[\s\S]*?<\/skill>/g, " ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\bhttps?:\/\/\S+/g, " ")
+    .slice(0, PROMPT_CHARS)
+    .trim();
+}
+
+/** Distinct content words in prompt order. Fewer than MIN_WORDS means wait. */
+export function candidateWords(prompt: string): Candidate[] {
+  const seen = new Set<string>();
+  const words: Candidate[] = [];
+  for (const match of prompt.matchAll(/[\p{L}\p{N}][\p{L}\p{N}.+#'_-]*/gu)) {
+    const text = match[0].replace(/[.'_-]+$/, "");
+    const key = text.toLowerCase();
+    if (text.length < 2 || STOPWORDS.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    words.push({ text, index: words.length });
+    if (words.length === MAX_CANDIDATES) break;
+  }
+  return words;
+}
+
+/**
+ * Picks the PICK_COUNT most likely topic words and returns them in prompt
+ * order. Returns undefined when fewer than MIN_WORDS clear the threshold, so
+ * an unsure decision model hands off to the next tier.
+ */
+export function pickWords(
+  words: readonly Candidate[],
+  probabilities: readonly (number | undefined)[],
+): string | undefined {
+  const picked = words
+    .map((word, i) => ({ word, p: probabilities[i] ?? 0 }))
+    .filter(({ p }) => p >= PICK_THRESHOLD)
+    .sort((a, b) => b.p - a.p)
+    .slice(0, PICK_COUNT)
+    .sort((a, b) => a.word.index - b.word.index)
+    .map(({ word }) => word.text);
+  return picked.length >= MIN_WORDS ? picked.join(" ") : undefined;
+}
+
+/** A chat model's answer as a title, or undefined when it is not one. */
+export function cleanTitle(raw: string): string | undefined {
+  const line = raw
+    .trim()
+    .split("\n")[0]
+    ?.replace(/^(title|name)\s*:\s*/i, "")
+    .replace(/^["'`*\s]+|["'`*.!\s]+$/g, "")
+    .trim();
+  if (!line) return undefined;
+  const words = line.split(/\s+/).length;
+  if (words < MIN_WORDS || words > MAX_TITLE_WORDS) return undefined;
+  if (line.length > MAX_TITLE_CHARS) return undefined;
+  return line;
+}
+
+/** The terminal title Pi itself shows for a named session. */
+export function piTitle(name: string, folder: string): string {
+  return `π - ${name} - ${folder}`;
+}
+
+/**
+ * Herdr labels new tabs with their number. Any other label was set by hand,
+ * except one this extension wrote earlier in Pi's title format.
+ */
+export function isDefaultHerdrLabel(label: string, number: number): boolean {
+  return label === String(number) || label.startsWith("π - ");
+}
