@@ -1,4 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { loadExtensionModels } from "@pi-kaush/pi-model-profiles";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -18,7 +20,7 @@ import {
   runForegroundCompaction,
   type SessionBeforeCompactResult,
 } from "./compactor.ts";
-import { PlannerFailure } from "./planner.ts";
+import { PlannerFailure, resolvePlannerModel } from "./planner.ts";
 import { registerRecallTool } from "./recall.ts";
 import { loadExtensionSettings } from "./settings.ts";
 import { SpeculationController } from "./speculation.ts";
@@ -115,7 +117,21 @@ export default function verbatimCompaction(pi: ExtensionAPI): void {
   pi.registerCommand("verbatim-context", {
     description: "Show verbatim compaction status and last-run metrics",
     handler: async (_args, ctx) => {
-      ctx.ui.notify(formatStatus(settings, state), "info");
+      const models = loadExtensionModels(
+        getAgentDir(),
+        "pi-verbatim-compaction",
+      );
+      let planner = "unavailable";
+      try {
+        const selected = resolvePlannerModel(ctx);
+        planner = `${selected.model.provider}/${selected.model.id}`;
+      } catch {
+        // No current model is available.
+      }
+      ctx.ui.notify(
+        formatStatus(settings, state, planner, models.error),
+        "info",
+      );
     },
   });
 
@@ -299,11 +315,14 @@ function recordPlannerUsage(state: RuntimeState, usage: Usage): void {
 function formatStatus(
   settings: ExtensionSettings,
   state: RuntimeState,
+  planner: string,
+  modelError?: string,
 ): string {
   const last = state.lastCompaction;
   return [
     `Verbatim compaction: ${settings.enabled ? "enabled" : "disabled"}`,
-    `Planner: ${settings.planner.model}`,
+    `Planner: ${planner}`,
+    ...(modelError ? [`Planner model configuration: ${modelError}`] : []),
     `Retention target: ${(settings.retention.ratio * 100).toFixed(0)}%`,
     `Compactions: ${state.counters.compactions}`,
     `Native fallbacks: ${state.counters.fallbacks}`,

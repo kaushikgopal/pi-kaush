@@ -2,12 +2,13 @@
 
 ## Unreleased
 
+- **Breaking:** Choose the planner model from the `extensions.pi-verbatim-compaction` entry in `~/.pi/agent/profiles.yaml`. `verbatimCompaction.planner.model` and `PI_VERBATIM_COMPACTION_PLANNER_MODEL` are no longer read. Without a usable entry, the planner uses the current model.
 - Share decision-based selection with `/btwc`. Limit classifier input to eligible conversation excerpts, reject uncertain deletions and index retained text for later checkpoints.
 - Prefer a constrained deletion-plan tool for strict-tool-capable OpenAI Responses models, retain strict text compatibility elsewhere, and recover only complete ranges inside recognized wrappers.
 - Add bounded response-shape diagnostics and parse-mode metadata without persisting planner or transcript content.
 - Enforce host-side response bounds and an 80% heuristic planner-context quality gate before parsing.
-- Start opt-in prefix-safe preparation automatically for high-context session startup and agent-turn lifecycle points.
 - Document global dedicated-planner selection while keeping `current` as the provider-neutral default.
+- Start opt-in prefix-safe preparation automatically for high-context session startup and agent-turn lifecycle points.
 - Collapse exact duplicate planner ranges at their first rank instead of discarding an otherwise usable plan, while retaining the raw range-count limit and all other validation.
 - Show the bounded planner failure message in an expanded (Ctrl+O) compaction card, with a short ellipsis-trimmed snippet when collapsed and terminal control characters neutralized.
 - Recover constrained tool plans by discarding isolated invalid or out-of-bounds records only when the remaining valid ranges still satisfy host retention and protection checks.

@@ -92,6 +92,12 @@ try {
     assert.equal(extension.manifest.name, `@pi-kaush/${consumer}`);
     extensions.push(extension);
   }
+  // The offline install has an empty cache, so consumers' other runtime
+  // dependencies are packed from the workspace too.
+  const supporting = [
+    await pack(join(repositoryDirectory, "extensions", "pi-model-profiles")),
+    await pack(join(repositoryDirectory, "node_modules", "yaml")),
+  ];
   await writeFile(
     join(projectDirectory, "package.json"),
     JSON.stringify({
@@ -109,6 +115,7 @@ try {
       "--omit=peer",
       library.tarball,
       ...extensions.map(({ tarball }) => tarball),
+      ...supporting.map(({ tarball }) => tarball),
     ],
     projectDirectory,
     env,

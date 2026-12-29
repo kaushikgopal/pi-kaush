@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -23,6 +26,7 @@ import {
 } from "../src/planner.ts";
 import { searchSessionHistory } from "../src/recall.ts";
 import { buildTranscript, digestText } from "../src/transcript.ts";
+import { loadExtensionSettings } from "../src/settings.ts";
 
 const ENV_NAMES = [
   "PI_VERBATIM_COMPACTION_ENABLED",
@@ -31,10 +35,17 @@ const ENV_NAMES = [
   "PI_VERBATIM_COMPACTION_MINIMUM_REDUCTION_TOKENS",
   "PI_VERBATIM_COMPACTION_SPECULATION_ENABLED",
   "PI_VERBATIM_COMPACTION_SPECULATION_TRIGGER_RATIO",
+  "PI_VERBATIM_COMPACTION_PLANNER_MODEL",
 ] as const;
 
 afterEach(() => {
   for (const name of ENV_NAMES) delete process.env[name];
+  const profilePath = join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml");
+  try {
+    unlinkSync(profilePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 });
 
 const model = {
@@ -72,7 +83,7 @@ describe("planner integration", () => {
         objective: "finish the parser",
         targetRetainedTokens: 10,
       },
-      { model: "current", maxOutputTokens: 512, timeoutMs: 10_000 },
+      { maxOutputTokens: 512, timeoutMs: 10_000 },
       {
         model,
         modelRegistry: {
@@ -108,7 +119,7 @@ describe("planner integration", () => {
         objective: "goal",
         targetRetainedTokens: 1,
       },
-      { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+      { maxOutputTokens: 128, timeoutMs: 10_000 },
       plannerContext("2,4\n7,", "length"),
       new AbortController().signal,
     );
@@ -125,7 +136,7 @@ describe("planner integration", () => {
         objective: "goal",
         targetRetainedTokens: 1,
       },
-      { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+      { maxOutputTokens: 128, timeoutMs: 10_000 },
       plannerContext("Here are the ranges:\n2,4"),
       new AbortController().signal,
     );
@@ -149,7 +160,7 @@ describe("planner integration", () => {
         objective: "goal",
         targetRetainedTokens: 1,
       },
-      { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+      { maxOutputTokens: 128, timeoutMs: 10_000 },
       plannerToolContext([{ start: 2, end: 4 }]),
       new AbortController().signal,
     );
@@ -174,7 +185,7 @@ describe("planner integration", () => {
         objective: "goal",
         targetRetainedTokens: 1,
       },
-      { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+      { maxOutputTokens: 128, timeoutMs: 10_000 },
       plannerToolContext([
         { start: 2, end: 4 },
         { start: 2, end: 4 },
@@ -204,7 +215,7 @@ describe("planner integration", () => {
         objective: "goal",
         targetRetainedTokens: 1,
       },
-      { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+      { maxOutputTokens: 128, timeoutMs: 10_000 },
       plannerToolContext([
         { start: 2, end: 4 },
         { start: 9, end: 3 },
@@ -241,7 +252,7 @@ describe("planner integration", () => {
           objective: "goal",
           targetRetainedTokens: 1,
         },
-        { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+        { maxOutputTokens: 128, timeoutMs: 10_000 },
         plannerToolContext([
           { start: 9, end: 3 },
           { start: 999, end: 999 },
@@ -272,7 +283,7 @@ describe("planner integration", () => {
           objective: "goal",
           targetRetainedTokens: 1,
         },
-        { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+        { maxOutputTokens: 128, timeoutMs: 10_000 },
         plannerToolContext(
           Array.from({ length: 300 }, (_, index) => ({
             start: index + 1,
@@ -298,7 +309,7 @@ describe("planner integration", () => {
           objective: "goal",
           targetRetainedTokens: 1,
         },
-        { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+        { maxOutputTokens: 128, timeoutMs: 10_000 },
         plannerContext("x".repeat(5_000)),
         new AbortController().signal,
       ),
@@ -319,7 +330,7 @@ describe("planner integration", () => {
           objective: "goal",
           targetRetainedTokens: 1,
         },
-        { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+        { maxOutputTokens: 128, timeoutMs: 10_000 },
         plannerContentContext(
           Array.from({ length: 33 }, () => ({ type: "text", text: "1,2" })),
         ),
@@ -347,7 +358,7 @@ describe("planner integration", () => {
         objective: "goal",
         targetRetainedTokens: 1,
       },
-      { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+      { maxOutputTokens: 128, timeoutMs: 10_000 },
       {
         model: textOnlyModel,
         modelRegistry: {
@@ -363,20 +374,42 @@ describe("planner integration", () => {
     expect(requestContext?.tools).toBeUndefined();
   });
 
-  test("uses an explicit provider/model override and otherwise inherits current", () => {
-    const explicit = { provider: "dedicated", id: "compact" } as never;
-    const context = {
-      model,
-      modelRegistry: {
-        find: (provider: string, id: string) =>
-          provider === "dedicated" && id === "compact" ? explicit : undefined,
-      },
-    } as never;
-    expect(resolvePlannerModel("current", context)).toBe(model);
-    expect(resolvePlannerModel("dedicated/compact", context)).toBe(explicit);
-    expect(() => resolvePlannerModel("dedicated/missing", context)).toThrow(
-      "Planner model not found",
-    );
+  test("uses the active model when no profile is configured and fails without one", () => {
+    const context = { model, modelRegistry: {} } as never;
+    expect(resolvePlannerModel(context)).toEqual({ kind: "chat", model });
+    expect(() =>
+      resolvePlannerModel({ model: undefined, modelRegistry: {} } as never),
+    ).toThrow("No active model is available for compaction.");
+  });
+
+  test("ignores the legacy planner model setting and environment variable", () => {
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    const agentDir = mkdtempSync(join(tmpdir(), "verbatim-settings-"));
+    try {
+      process.env.PI_CODING_AGENT_DIR = agentDir;
+      process.env.PI_VERBATIM_COMPACTION_PLANNER_MODEL = "legacy/env";
+      writeFileSync(
+        join(agentDir, "settings.json"),
+        JSON.stringify({
+          verbatimCompaction: {
+            planner: { model: "legacy/file", timeoutMs: 5000 },
+          },
+        }),
+      );
+      const loaded = loadExtensionSettings();
+      expect(loaded.settings.planner).toEqual({
+        maxOutputTokens: 4096,
+        timeoutMs: 5000,
+      });
+      expect(loaded.warnings).toEqual([]);
+      expect(
+        resolvePlannerModel({ model, modelRegistry: {} } as never),
+      ).toEqual({ kind: "chat", model });
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+      rmSync(agentDir, { recursive: true, force: true });
+    }
   });
 
   test("rejects out-of-bounds ranges before host normalization", async () => {
@@ -390,7 +423,7 @@ describe("planner integration", () => {
           objective: "goal",
           targetRetainedTokens: 1,
         },
-        { model: "current", maxOutputTokens: 128, timeoutMs: 10_000 },
+        { maxOutputTokens: 128, timeoutMs: 10_000 },
         plannerContext("99,100"),
         new AbortController().signal,
       ),
@@ -405,7 +438,7 @@ describe("planner integration", () => {
     await expect(
       runPlanner(
         { transcript, objective: "goal", targetRetainedTokens: 1 },
-        { model: "current", maxOutputTokens: 20, timeoutMs: 10_000 },
+        { maxOutputTokens: 20, timeoutMs: 10_000 },
         {
           model: {
             ...(model as unknown as Record<string, unknown>),
@@ -430,7 +463,7 @@ describe("planner integration", () => {
           objective: "goal",
           targetRetainedTokens: 1,
         },
-        { model: "current", maxOutputTokens: 20, timeoutMs: 5 },
+        { maxOutputTokens: 20, timeoutMs: 5 },
         {
           model,
           modelRegistry: {
@@ -533,6 +566,121 @@ describe("extension hook", () => {
       }),
     );
     expect(harness.completeCalls()).toBe(1);
+  });
+
+  test("uses the first authenticated configured planner, ahead of the legacy environment override", async () => {
+    configureSmallFixture();
+    process.env.PI_VERBATIM_COMPACTION_PLANNER_MODEL = "legacy/ignored";
+    writeFileSync(
+      join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml"),
+      `
+extensions:
+  pi-verbatim-compaction:
+    candidates:
+      - model: missing/model
+      - model: blocked/model
+      - model: dedicated/compact
+      - model: dedicated/later
+`,
+    );
+    const configured = {
+      ...(model as unknown as Record<string, unknown>),
+      provider: "dedicated",
+      id: "compact",
+    };
+    const blocked = { ...configured, provider: "blocked", id: "model" };
+    const later = { ...configured, id: "later" };
+    const harness = createHarness("4,4\n10,10", "stop", [
+      blocked,
+      configured,
+      later,
+    ]);
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+
+    const result = await harness.beforeCompact(event);
+    expect(result?.compaction?.details).toEqual(
+      expect.objectContaining({
+        plannerModel: "compact",
+      }),
+    );
+    expect(harness.plannerModels()).toEqual([configured]);
+  });
+
+  test("falls back to the active planner when configured candidates are unavailable", async () => {
+    configureSmallFixture();
+    writeFileSync(
+      join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml"),
+      `
+extensions:
+  pi-verbatim-compaction:
+    candidates:
+      - model: missing/model
+`,
+    );
+    const harness = createHarness("4,4\n10,10", "stop", []);
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+
+    const result = await harness.beforeCompact(event);
+    expect(result?.compaction?.details).toEqual(
+      expect.objectContaining({
+        plannerModel: "planner",
+      }),
+    );
+    expect(harness.plannerModels()).toEqual([model]);
+  });
+
+  test("surfaces invalid profile YAML in status while falling back to the active model", async () => {
+    configureSmallFixture();
+    writeFileSync(
+      join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml"),
+      "extensions: [broken",
+    );
+    const harness = createHarness("4,4\n10,10");
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+    await harness.status();
+    expect(harness.notifications.at(-1)).toContain(
+      "Planner model configuration:",
+    );
+    expect(harness.notifications.at(-1)).toContain("Planner: faux/planner");
+    const result = await harness.beforeCompact(event);
+    expect(result?.compaction?.details).toEqual(
+      expect.objectContaining({ plannerModel: "planner" }),
+    );
+  });
+
+  test("rejects a speculative plan when the configured planner changes", async () => {
+    configureSmallFixture();
+    process.env.PI_VERBATIM_COMPACTION_SPECULATION_ENABLED = "true";
+    const profilePath = join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml");
+    const setProfile = (id: string) =>
+      writeFileSync(
+        profilePath,
+        `extensions:\n  pi-verbatim-compaction:\n    candidates:\n      - model: dedicated/${id}\n`,
+      );
+    const first = {
+      ...(model as unknown as Record<string, unknown>),
+      provider: "dedicated",
+      id: "first",
+    };
+    const second = { ...first, id: "second" };
+    setProfile("first");
+    const harness = createHarness("4,4\n10,10", "stop", [first, second]);
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+    await waitFor(() => harness.completeCalls() === 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    setProfile("second");
+    const result = await harness.beforeCompact(event);
+    expect(result?.compaction?.details).toEqual(
+      expect.objectContaining({
+        planSource: "foreground",
+        plannerModel: "second",
+      }),
+    );
+    expect(harness.plannerModels()).toEqual([first, second]);
   });
 
   for (const reason of ["threshold", "overflow"] as const) {
@@ -1159,10 +1307,14 @@ function configureSmallFixture(): void {
 function createHarness(
   output: string | Array<{ start: number; end: number }>,
   stopReason: "stop" | "aborted" = "stop",
+  configuredModels?: Array<Record<string, unknown>>,
 ) {
   const handlers = new Map<string, (...args: any[]) => any>();
+  const commands = new Map<string, { handler: (...args: any[]) => any }>();
+  const notifications: string[] = [];
   let calls = 0;
   const prompts: string[] = [];
+  const plannerModels: unknown[] = [];
   let branch: SessionEntry[] = [];
   const entries = () => branch;
   const toolModel = {
@@ -1173,9 +1325,17 @@ function createHarness(
   const ctx = {
     model: selectedModel,
     modelRegistry: {
-      hasConfiguredAuth: () => true,
-      find: () => selectedModel,
-      complete: async (_model: unknown, context: any) => {
+      hasConfiguredAuth: (candidate: { provider: string }) =>
+        candidate.provider !== "blocked",
+      find: (provider: string, id: string) =>
+        configuredModels === undefined
+          ? selectedModel
+          : configuredModels.find(
+              (candidate) =>
+                candidate.provider === provider && candidate.id === id,
+            ),
+      complete: async (plannerModel: unknown, context: any) => {
+        plannerModels.push(plannerModel);
         calls += 1;
         const firstPart = context?.messages?.[0]?.content?.[0];
         if (typeof firstPart?.text === "string") prompts.push(firstPart.text);
@@ -1196,7 +1356,9 @@ function createHarness(
     }),
     hasUI: false,
     ui: {
-      notify() {},
+      notify(message: string) {
+        notifications.push(message);
+      },
       setStatus() {},
     },
   } as unknown as ExtensionContext;
@@ -1206,7 +1368,12 @@ function createHarness(
       handlers.set(name, handler);
     },
     registerTool() {},
-    registerCommand() {},
+    registerCommand(
+      name: string,
+      command: { handler: (...args: any[]) => any },
+    ) {
+      commands.set(name, command);
+    },
     registerEntryRenderer() {},
     appendEntry(customType: string, data: unknown) {
       appended.push({ type: customType, data });
@@ -1287,9 +1454,12 @@ function createHarness(
         ctx,
       );
     },
+    status: () => commands.get("verbatim-context")?.handler("", ctx),
+    notifications,
     appended,
     completeCalls: () => calls,
     plannerPrompts: () => prompts,
+    plannerModels: () => plannerModels,
   };
 }
 

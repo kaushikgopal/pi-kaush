@@ -2,13 +2,19 @@ import {
   contentText,
   uuidv7,
   type AssistantMessage,
+  type ClassifierApi,
+  type ClassifierModel,
   type Model,
   type Tool,
   type ToolCall,
   type Usage,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+  getAgentDir,
+  type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import { loadExtensionModels } from "@pi-kaush/pi-model-profiles";
 import { runDecisionPlanner } from "./decision-planner.ts";
 import { parsePlannerRanges, recoverPlannerRanges } from "./ranges.ts";
 import { estimateLineTokens } from "./transcript.ts";
@@ -86,32 +92,19 @@ export async function runPlanner(
   ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
   signal: AbortSignal,
   onResponse?: (usage: Usage) => void,
+  selected = resolvePlannerModel(ctx),
 ): Promise<PlannerResult> {
-  if (settings.model !== "current") {
-    const separator = settings.model.indexOf("/");
-    if (separator > 0 && separator < settings.model.length - 1) {
-      const provider = settings.model.slice(0, separator);
-      const modelId = settings.model.slice(separator + 1);
-      if (ctx.modelRegistry.find(provider, modelId) === undefined) {
-        const classifier = ctx.modelRegistry.findOfType?.(
-          "classifier",
-          provider,
-          modelId,
-        );
-        if (classifier !== undefined) {
-          return runDecisionPlanner(
-            classifier,
-            input,
-            settings,
-            ctx,
-            signal,
-            onResponse,
-          );
-        }
-      }
-    }
+  if (selected.kind === "classifier") {
+    return runDecisionPlanner(
+      selected.model,
+      input,
+      settings,
+      ctx,
+      signal,
+      onResponse,
+    );
   }
-  const model = resolvePlannerModel(settings.model, ctx);
+  const model = selected.model;
   const usePlanTool = supportsPlanTool(model);
   const systemPrompt = buildSystemPrompt(usePlanTool);
   const prompt = buildPlannerPrompt(input, usePlanTool);
@@ -324,37 +317,40 @@ export async function runPlanner(
   };
 }
 
-export function resolvePlannerModel(
-  configured: string,
-  ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
-): Model<any> {
-  if (configured === "current") {
-    if (ctx.model === undefined) {
-      throw new PlannerFailure(
-        "no-model",
-        "No active model is available for compaction.",
-      );
-    }
-    return ctx.model;
-  }
+export type PlannerModel =
+  | { kind: "chat"; model: Model<any> }
+  | { kind: "classifier"; model: ClassifierModel<ClassifierApi> };
 
-  const separator = configured.indexOf("/");
-  if (separator <= 0 || separator === configured.length - 1) {
+export function resolvePlannerModel(
+  ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
+): PlannerModel {
+  const { candidates } = loadExtensionModels(
+    getAgentDir(),
+    "pi-verbatim-compaction",
+  );
+  for (const candidate of candidates) {
+    const separator = candidate.model.indexOf("/");
+    const provider = candidate.model.slice(0, separator);
+    const id = candidate.model.slice(separator + 1);
+    const model = ctx.modelRegistry.find(provider, id);
+    if (model !== undefined && ctx.modelRegistry.hasConfiguredAuth(model)) {
+      return { kind: "chat", model };
+    }
+    const classifier = ctx.modelRegistry.findOfType?.(
+      "classifier",
+      provider,
+      id,
+    );
+    if (classifier !== undefined)
+      return { kind: "classifier", model: classifier };
+  }
+  if (ctx.model === undefined) {
     throw new PlannerFailure(
-      "model-not-found",
-      `Planner model must be "current" or "provider/model": ${configured}`,
+      "no-model",
+      "No active model is available for compaction.",
     );
   }
-  const provider = configured.slice(0, separator);
-  const modelId = configured.slice(separator + 1);
-  const model = ctx.modelRegistry.find(provider, modelId);
-  if (model === undefined) {
-    throw new PlannerFailure(
-      "model-not-found",
-      `Planner model not found: ${configured}`,
-    );
-  }
-  return model;
+  return { kind: "chat", model: ctx.model };
 }
 
 export function buildPlannerPrompt(

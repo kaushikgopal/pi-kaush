@@ -81,13 +81,13 @@ export class SpeculationController {
       return;
     }
 
-    let modelIdentity: string;
+    let selected: ReturnType<typeof resolvePlannerModel>;
     try {
-      const model = resolvePlannerModel(settings.planner.model, ctx);
-      modelIdentity = `${model.provider}/${model.id}`;
+      selected = resolvePlannerModel(ctx);
     } catch {
       return;
     }
+    const modelIdentity = `${selected.kind}:${selected.model.provider}/${selected.model.id}`;
 
     const generation = this.#generation;
     const controller = new AbortController();
@@ -117,6 +117,7 @@ export class SpeculationController {
       { model: ctx.model, modelRegistry: ctx.modelRegistry },
       controller.signal,
       this.onPlannerResponse,
+      selected,
     )
       .catch((error: unknown) => {
         if (
@@ -155,8 +156,8 @@ export class SpeculationController {
 
     let currentModelIdentity: string;
     try {
-      const model = resolvePlannerModel(settings.planner.model, ctx);
-      currentModelIdentity = `${model.provider}/${model.id}`;
+      const selected = resolvePlannerModel(ctx);
+      currentModelIdentity = `${selected.kind}:${selected.model.provider}/${selected.model.id}`;
     } catch {
       this.markStale();
       return undefined;

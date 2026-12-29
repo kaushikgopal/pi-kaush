@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
     minimumTokens: 8_000,
     minimumReductionTokens: 2_048,
   },
-  planner: { model: "current", maxOutputTokens: 4_096, timeoutMs: 120_000 },
+  planner: { maxOutputTokens: 4_096, timeoutMs: 120_000 },
   protectedContext: { enabled: true },
   recall: { enabled: true, maxResults: 8, maxCharacters: 12_000 },
   speculation: { enabled: false, triggerRatio: 0.7 },
@@ -110,7 +110,6 @@ function readSettingsBlock(
     filePath,
     warnings,
     (value, nestedPath) => ({
-      model: readString(value, "model", nestedPath, warnings),
       maxOutputTokens: readInteger(
         value,
         "maxOutputTokens",
@@ -224,8 +223,6 @@ function applyEnvironment(
   result.retention.minimumReductionTokens =
     number("MINIMUM_REDUCTION_TOKENS", 1, 10_000_000, true) ??
     result.retention.minimumReductionTokens;
-  result.planner.model =
-    process.env[`${ENV_PREFIX}PLANNER_MODEL`]?.trim() || result.planner.model;
   result.planner.maxOutputTokens =
     number("PLANNER_MAX_OUTPUT_TOKENS", 128, 16_384, true) ??
     result.planner.maxOutputTokens;
@@ -329,19 +326,6 @@ function readBooleanValue(
   if (value === undefined) return undefined;
   if (typeof value === "boolean") return value;
   warnings.push(`Ignoring ${pathPrefix}.${key}: expected a boolean.`);
-  return undefined;
-}
-
-function readString(
-  source: Record<string, unknown>,
-  key: string,
-  pathPrefix: string,
-  warnings: string[],
-): string | undefined {
-  const value = source[key];
-  if (value === undefined) return undefined;
-  if (typeof value === "string" && value.trim().length > 0) return value.trim();
-  warnings.push(`Ignoring ${pathPrefix}.${key}: expected a non-empty string.`);
   return undefined;
 }
 

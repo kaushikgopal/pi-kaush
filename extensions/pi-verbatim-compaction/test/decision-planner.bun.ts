@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { applyCompaction } from "../src/ranges.ts";
 import type { ClassifierApi, ClassifierModel } from "@earendil-works/pi-ai";
 import {
@@ -49,7 +51,6 @@ const CLASSIFIER: ClassifierModel<ClassifierApi> = {
 };
 
 const SETTINGS: PlannerSettings = {
-  model: "google-decisions/gemini-decision-2",
   maxOutputTokens: 1_024,
   timeoutMs: 5_000,
 };
@@ -160,7 +161,23 @@ test("only visible, unprotected conversation text reaches the decision model", a
 });
 
 describe("runPlanner classifier dispatch", () => {
+  afterEach(() => {
+    try {
+      unlinkSync(join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  });
   test("dispatches automatically to runDecisionPlanner when a classifier model matches", async () => {
+    const profilePath = join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml");
+    writeFileSync(
+      profilePath,
+      `extensions:
+  pi-verbatim-compaction:
+    candidates:
+      - model: google-decisions/gemini-decision-2
+`,
+    );
     const transcript = makeTranscript(20, [1, 20]);
     const usage = {
       input: 400,

@@ -1,5 +1,5 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,30 +16,10 @@ import { splitRangesAroundProtected } from "../src/ranges.ts";
 import { buildTranscript } from "../src/transcript.ts";
 
 const temporaryDirectories: string[] = [];
-// The extension reads settings through getAgentDir(); keep the user's real
-// agent settings out of this test.
-const isolatedAgentDir = mkdtempSync(join(tmpdir(), "pi-verbatim-agent-"));
-const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-
-for (const [name, value] of Object.entries({
-  PI_VERBATIM_COMPACTION_ENABLED: "true",
-  PI_VERBATIM_COMPACTION_RETENTION_RATIO: "0.5",
-  PI_VERBATIM_COMPACTION_MINIMUM_TOKENS: "0",
-  PI_VERBATIM_COMPACTION_MINIMUM_REDUCTION_TOKENS: "1",
-  PI_VERBATIM_COMPACTION_SPECULATION_ENABLED: "false",
-  PI_VERBATIM_COMPACTION_PLANNER_MODEL: "current",
-  PI_CODING_AGENT_DIR: isolatedAgentDir,
-})) {
-  process.env[name] = value;
-}
-
-afterAll(() => {
+let previousAgentDir: string | undefined;
+afterEach(async () => {
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  rmSync(isolatedAgentDir, { recursive: true, force: true });
-});
-
-afterEach(async () => {
   await Promise.all(
     temporaryDirectories
       .splice(0)
@@ -48,9 +28,22 @@ afterEach(async () => {
 });
 
 test("Pi SDK persists and resumes an extension-provided verbatim compaction", async () => {
+  previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   const cwd = await mkdtemp(join(tmpdir(), "pi-verbatim-smoke-"));
   temporaryDirectories.push(cwd);
   const agentDir = join(cwd, "agent");
+  const isolatedAgentDir = await mkdtemp(join(tmpdir(), "pi-verbatim-agent-"));
+  temporaryDirectories.push(isolatedAgentDir);
+  writeFileSync(
+    join(isolatedAgentDir, "settings.json"),
+    JSON.stringify({
+      verbatimCompaction: {
+        retention: { ratio: 0.5, minimumTokens: 0, minimumReductionTokens: 1 },
+        speculation: { enabled: false },
+      },
+    }),
+  );
+  process.env.PI_CODING_AGENT_DIR = isolatedAgentDir;
   const sessionManager = SessionManager.inMemory(cwd);
   sessionManager.appendMessage(
     user(

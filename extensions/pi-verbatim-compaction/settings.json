@@ -6,7 +6,6 @@
     "minimumReductionTokens": 2048
   },
   "planner": {
-    "model": "current",
     "maxOutputTokens": 4096,
     "timeoutMs": 120000
   },

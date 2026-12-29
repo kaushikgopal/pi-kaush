@@ -147,7 +147,7 @@ The active Pi chat model plans deletions by default. A dedicated chat planner re
 
 ### Decision models
 
-To use the direct Gemini classifier, install `@pi-kaush/pi-gemini-decisions` and set `verbatimCompaction.planner.model` to `google-decisions/gemini-decision-2` in global settings. Other Pi classifiers that support rubric scores also work. Pi installs the `@pi-kaush/decision-compaction` library automatically.
+To use a decision model, install `@pi-kaush/pi-gemini-decisions` and add it as a candidate under this extension in `~/.pi/agent/profiles.yaml`. Other Pi classifiers that support rubric scores also work. Pi installs the `@pi-kaush/decision-compaction` library automatically.
 
 The classifier receives the objective, custom instructions and unprotected user and assistant excerpts, including eligible lines from indexed checkpoints. It does not receive raw tool calls, tool results or thinking as candidates. Use only a provider approved for that conversation. A deletion needs a safety score of at least 2 out of 3 and confidence of at least 0.7. If eligible deletions cannot reach the retention target, Pi falls back to native summarization. This can happen when tool output dominates the history.
 
@@ -286,6 +286,18 @@ Assistant thinking, images, and bash history marked `excludeFromContext` are exc
 
 ## Configuration
 
+Choose planner models with an ordered extension-specific candidate list in `~/.pi/agent/profiles.yaml`:
+
+```yaml
+extensions:
+  pi-verbatim-compaction:
+    candidates:
+      - model: google-decisions/gemini-decision-2
+      - model: provider/model-id
+```
+
+The extension tries candidates in order: chat models need configured authentication, while registered classifiers are also supported. If no candidates are configured or usable, it uses the active chat model. This setting is separate from Pi's compute profiles and does not appear in `/model` listings.
+
 Defaults live in `settings.json`. Trusted global overrides belong under `verbatimCompaction` in `~/.pi/agent/settings.json`:
 
 ```json
@@ -298,35 +310,13 @@ Defaults live in `settings.json`. Trusted global overrides belong under `verbati
       "minimumReductionTokens": 2048
     },
     "planner": {
-      "model": "current",
       "maxOutputTokens": 4096,
       "timeoutMs": 120000
     },
-    "protectedContext": {
-      "enabled": true
-    },
-    "recall": {
-      "enabled": true,
-      "maxResults": 8,
-      "maxCharacters": 12000
-    },
-    "speculation": {
-      "enabled": false,
-      "triggerRatio": 0.7
-    },
+    "protectedContext": { "enabled": true },
+    "recall": { "enabled": true, "maxResults": 8, "maxCharacters": 12000 },
+    "speculation": { "enabled": false, "triggerRatio": 0.7 },
     "debug": false
-  }
-}
-```
-
-To use a dedicated planner without changing the active chat model:
-
-```json
-{
-  "verbatimCompaction": {
-    "planner": {
-      "model": "provider/model-id"
-    }
   }
 }
 ```
@@ -339,7 +329,6 @@ Environment variables override file settings:
 - `PI_VERBATIM_COMPACTION_RETENTION_RATIO`
 - `PI_VERBATIM_COMPACTION_MINIMUM_TOKENS`
 - `PI_VERBATIM_COMPACTION_MINIMUM_REDUCTION_TOKENS`
-- `PI_VERBATIM_COMPACTION_PLANNER_MODEL`
 - `PI_VERBATIM_COMPACTION_PLANNER_MAX_OUTPUT_TOKENS`
 - `PI_VERBATIM_COMPACTION_PLANNER_TIMEOUT_MS`
 - `PI_VERBATIM_COMPACTION_PROTECTED_CONTEXT_ENABLED`

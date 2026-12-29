@@ -94,7 +94,6 @@ export interface RetentionSettings {
 }
 
 export interface PlannerSettings {
-  model: string;
   maxOutputTokens: number;
   timeoutMs: number;
 }
