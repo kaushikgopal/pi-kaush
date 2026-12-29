@@ -41,7 +41,7 @@ extensions:
 > [!CAUTION]
 > Listing a model sends it your prompt as you typed it, up to 500 characters. Only Pi's expanded skill text is removed. Emails, numbers, links, paths and code all go, unscrubbed. Without an entry, the name is made from scrubbed keywords on your machine, and nothing is sent.
 >
-> I made it this way because my entry points at Neuralyzer, a privacy project of mine that scrubs requests with a local model before they reach a provider. With that in front, I have no concerns sending the whole prompt for tab naming. Point the entry only at a model you'd trust with the prompt itself.
+> I made it this way because my entry points at [Neuralyzer](https://github.com/k4ush/neuralyzer), a privacy project of mine that scrubs requests with a local model before they reach a provider. With that in front, I have no concerns sending the whole prompt for tab naming. Point the entry only at a model you'd trust with the prompt itself.
 
 Only the first candidate that is a logged-in chat model or a decision model is used, and it gets one request. If the request fails or takes longer than 2.5 seconds, the local name is used; no other provider is tried. A candidate's optional `thinkingLevel` is passed to the model; without it, the model doesn't think.
 
