@@ -1,0 +1,24 @@
+{"model":"gemini-decision-2","title":"postgres lock orders","ms":323,"cost":0.00007500000000000001}
+{"model":"gemini-decision-2","title":"firefox adapter","ms":170,"cost":0.000044200000000000004}
+{"model":"gemini-decision-2","title":"401k backdoor roth","ms":175,"cost":0.0000464}
+{"model":"gemini-decision-2","title":"gmail filters newsletters","ms":144,"cost":0.00006220000000000001}
+{"model":"gemini-decision-2","title":"welcome collapse resources","ms":195,"cost":0.0000736}
+{"model":"gemini-decision-2","title":"Oakland RAP rent","ms":163,"cost":0.000056}
+{"model":"gemini-decision-2","title":"Raycast Rex tabs","ms":149,"cost":0.00008080000000000001}
+{"model":"gemini-decision-2","title":"Chase autopays BofA","ms":155,"cost":0.0000624}
+{"model":"gemini-decision-2","title":"compose preview NoSuchMethodError","ms":153,"cost":0.0000514}
+{"model":"gemini-decision-2","title":"year-end tax","ms":201,"cost":0.00007400000000000001}
+{"model":"gemini-decision-2","title":"subagent retry double-send","ms":167,"cost":0.0000623}
+{"model":"gemini-decision-2","title":"summarize fragmented podcast","ms":127,"cost":0.000056200000000000004}
+{"model":"gemini-decision-1","title":"prod lock orders","ms":203,"cost":0.00008140000000000001}
+{"model":"gemini-decision-1","title":null,"ms":201,"cost":0.0000486}
+{"model":"gemini-decision-1","title":"401k backdoor roth","ms":168,"cost":0.0000507}
+{"model":"gemini-decision-1","title":"gmail filters newsletters","ms":165,"cost":0.00006790000000000001}
+{"model":"gemini-decision-1","title":"welcome pi resources","ms":207,"cost":0.0000802}
+{"model":"gemini-decision-1","title":"Oakland RAP rent","ms":228,"cost":0.00006130000000000001}
+{"model":"gemini-decision-1","title":"Raycast plugin fork","ms":191,"cost":0.0000877}
+{"model":"gemini-decision-1","title":"Chase autopays BofA","ms":185,"cost":0.0000681}
+{"model":"gemini-decision-1","title":"compose preview 2.3","ms":189,"cost":0.000056}
+{"model":"gemini-decision-1","title":"year-end tax","ms":175,"cost":0.0000805}
+{"model":"gemini-decision-1","title":"subagent retry double-send","ms":163,"cost":0.00006790000000000001}
+{"model":"gemini-decision-1","title":"summarize fragmented podcast","ms":174,"cost":0.0000616}

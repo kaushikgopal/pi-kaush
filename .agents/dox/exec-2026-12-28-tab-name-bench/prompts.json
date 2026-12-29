@@ -1,0 +1,14 @@
+[
+  "my postgres queries are hanging in prod, I think there's a lock on the orders table after the migration last night. can you help me figure out what's blocking",
+  "draft a PR description for the firefox adapter changes on this branch",
+  "what's the 2027 401k contribution limit and should I do a backdoor roth this year",
+  "I want to set up gmail filters so newsletters skip the inbox and land in a label I check weekly",
+  "the welcome screen in pi looks cramped on narrow terminals, can we collapse the resources section into one line",
+  "help me compare the Oakland RAP rent increase rules against what my landlord sent me",
+  "I want to explore a Raycast plugin that will help rename my Rex tabs better. is this the cheapest model option? can we fork the pi plugin and make it leaner",
+  "write a script that migrates my old Chase credit card autopays to the new BofA card",
+  "why does my Android compose preview crash with a NoSuchMethodError after bumping kotlin to 2.3",
+  "let's plan year-end tax moves: harvest losses, max HSA, check estimated payments for Q4",
+  "review the diff since main and tell me if the subagent retry logic can double-send messages",
+  "can you summarize the last three episodes of the fragmented podcast and pull out the action items"
+]
