@@ -1,11 +1,17 @@
 /**
- * Pure naming rules: which words a prompt offers, which ones the decision
- * model chose, whether a chat model's answer is a usable title, and when a
- * Herdr tab label is still the default.
+ * Pure naming rules: which scrubbed keywords a prompt offers, the local name
+ * they make, which ones the decision model chose, whether a chat model's
+ * answer is a usable title, and when a Herdr tab label is still the default.
+ *
+ * Only keywords from `candidateWords` ever leave the machine; the prompt
+ * itself never does.
  */
 
 export const PROMPT_CHARS = 500;
-export const MAX_CANDIDATES = 40;
+/** Keywords kept from a prompt: all a remote model ever sees. */
+export const MAX_CANDIDATES = 8;
+/** Longer tokens look like keys, hashes or IDs rather than topic words. */
+const MAX_WORD_CHARS = 24;
 export const MIN_WORDS = 2;
 export const PICK_COUNT = 3;
 export const PICK_THRESHOLD = 0.5;
@@ -25,7 +31,15 @@ const STOPWORDS = new Set(
   through to too try under until up us use very via wanna want was we we're
   well were what what's when where which while who why will with would yes yet
   you your yours you're can't don't doesn't isn't won't wouldn't shouldn't
-  couldn't hey hi hello help maybe actually basically`.split(/\s+/),
+  couldn't hey hi hello help maybe actually basically since last old new
+  better looks tell pull`.split(/\s+/),
+);
+
+/** Request verbs that rarely tell one session from another. */
+const GENERIC = new Set(
+  `add build can change check compare create debug do draft explain explore
+  find fix figure implement improve investigate list migrate plan review
+  run set setup show start summarize test update write`.split(/\s+/),
 );
 
 export interface Candidate {
@@ -35,29 +49,57 @@ export interface Candidate {
   index: number;
 }
 
-/** The part of a prompt the user typed, without expanded skill bodies or URLs. */
+/**
+ * The typed part of a prompt with identifying fragments removed: expanded
+ * skill bodies, code, links of any scheme, emails and @handles, paths, and
+ * dotted names such as domains and hosts.
+ */
 export function promptText(prompt: string): string {
   return prompt
     .replace(/<skill\b[^>]*>[\s\S]*?<\/skill>/g, " ")
     .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\bhttps?:\/\/\S+/g, " ")
+    .replace(/`[^`\n]*`/g, " ")
+    .replace(/\b[a-z][a-z0-9+.-]*:[^\s:]\S*/gi, " ")
+    .replace(/\S*@\S+/g, " ")
+    .replace(/\S*[/\\]\S*/g, " ")
+    .replace(/\S*[\p{L}\p{N}]\.[\p{L}\p{N}]\S*/gu, " ")
     .slice(0, PROMPT_CHARS)
     .trim();
 }
 
-/** Distinct content words in prompt order. Fewer than MIN_WORDS means wait. */
+/**
+ * Distinct content keywords in prompt order, scrubbed of anything with a
+ * digit (account numbers, dates, IDs) and of key-like long tokens. Fewer than
+ * MIN_WORDS means wait for a later prompt.
+ */
 export function candidateWords(prompt: string): Candidate[] {
   const seen = new Set<string>();
   const words: Candidate[] = [];
   for (const match of prompt.matchAll(/[\p{L}\p{N}][\p{L}\p{N}.+#'_-]*/gu)) {
     const text = match[0].replace(/[.'_-]+$/, "");
     const key = text.toLowerCase();
-    if (text.length < 2 || STOPWORDS.has(key) || seen.has(key)) continue;
+    if (text.length < 2 || text.length > MAX_WORD_CHARS) continue;
+    if (/\p{N}/u.test(text) || STOPWORDS.has(key) || seen.has(key)) continue;
     seen.add(key);
     words.push({ text, index: words.length });
     if (words.length === MAX_CANDIDATES) break;
   }
   return words;
+}
+
+/**
+ * A name made on the machine: the first PICK_COUNT topic words, preferring
+ * words other than generic request verbs, in prompt order.
+ */
+export function localName(words: readonly Candidate[]): string | undefined {
+  const specific = words.filter((w) => !GENERIC.has(w.text.toLowerCase()));
+  const picked = (specific.length >= MIN_WORDS ? specific : words).slice(
+    0,
+    PICK_COUNT,
+  );
+  return picked.length >= MIN_WORDS
+    ? picked.map((w) => w.text).join(" ")
+    : undefined;
 }
 
 /**

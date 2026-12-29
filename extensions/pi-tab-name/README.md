@@ -1,6 +1,6 @@
 # pi-tab-name
 
-Five tabs called `π - api` tell you nothing. This extension names an unnamed Pi session once, from your first real prompt, so the tab reads `π - postgres orders lock - api`. It needs no setup: it uses the cheapest small model you're already logged into.
+Five tabs called `π - api` tell you nothing. This extension names an unnamed Pi session once, from your first real prompt, so the tab reads `π - postgres queries hanging - api`. By default it makes the name on your machine and sends nothing anywhere.
 
 ## Install
 
@@ -20,35 +20,30 @@ Naming runs in the background after your first prompt with at least two real wor
 
 The name comes from the session's first real prompt. When you resume or reload an unnamed session, that prompt comes from its history. A `/fork` starts with its parent's name; naming replaces it from the first prompt you send in the fork.
 
-It tries models in this order, skipping any you aren't logged into:
+First, the prompt is scrubbed on your machine. Skill text, code, links, emails, @handles and file paths are cut; then anything containing a digit, filler words and tokens over 24 characters are dropped. At most eight keywords remain. The name is the first three keywords that aren't generic request verbs like `fix` or `review`.
 
-1. Your `profiles.yaml` entry, if you added one.
-2. `google/gemini-flash-lite-latest`. It gave the best names in testing.
-3. `google-decisions/gemini-decision-2`, if [`@pi-kaush/pi-gemini-decisions`](../pi-gemini-decisions) is installed. It picks the three most telling words from your prompt.
-4. Other small models: Flash-Lite, Haiku, Luna, Nano and Mini lines from any provider. Subscription logins come first, because a request adds no charge. The rest follow by catalog price.
-5. Gemma, which is free but gives more generic names.
-
-A skipped model costs no request. A model that errors, takes longer than 2.5 seconds, is unsure, or returns something other than a 2–6 word title hands off to the next. After three failed requests, or when no model is available, the session stays unnamed and the extension doesn't try again.
-
-Your prompt is sent as quoted text, so instructions inside it, like "just reply ok", don't become the name.
-
-Generated names are all lowercase, acronyms included, so `api pr review` reads apart from a name you typed. A name you set with `/name` keeps its case and always wins, including inside a fork. If the session already has one, no model is called. If you run `/name` while naming is in progress, the generated name is dropped.
+Generated names are all lowercase, acronyms included, so `api pr review` reads apart from a name you typed. A name you set with `/name` keeps its case and always wins, including inside a fork. If you run `/name` while naming is in progress, the generated name is dropped.
 
 Nothing runs in print mode, JSON mode or subagents.
 
-## Choose the model
+## Remote naming (opt-in)
 
-To choose the models yourself, add an entry under `extensions` in `~/.pi/agent/profiles.yaml`. Subagent and `/model` listings don't show it:
+A model writes more fluent names than keyword picking. To use one, list it under `extensions` in `~/.pi/agent/profiles.yaml`. Subagent and `/model` listings don't show this entry:
 
 ```yaml
 extensions:
   pi-tab-name:
     candidates:
+      - model: google/gemini-flash-lite-latest
       - model: claude-code/claude-haiku-5-5
-      - model: google-decisions/gemini-decision-1
 ```
 
-Candidates can be chat models you're logged into or decision models, and are tried in order. A candidate's optional `thinkingLevel` is passed to the model; without it, the model doesn't think. If the file, the entry or every candidate is missing or fails, naming falls back to the order above.
+Only the first candidate that is a logged-in chat model or a decision model is used, and it gets one request. It receives the scrubbed keywords, never your prompt. If the request fails or takes longer than 2.5 seconds, the local name is used; no other provider is tried. A candidate's optional `thinkingLevel` is passed to the model; without it, the model doesn't think.
+
+Some prompts are always named locally, even with remote naming on:
+
+- prompts read back from history when you resume or reload a session
+- sessions inside an Obsidian vault, meaning any folder under a directory that holds `.obsidian`
 
 ## Where the name shows
 
@@ -58,9 +53,11 @@ Pi puts the session name in the terminal title as `π - <name> - <folder>`.
 - **Rex** shows it on tabs that still have their default label. Tabs you labelled by hand keep your label.
 - **Herdr** stops pane titles at its own tab bar. Inside Herdr, the extension renames the tab to the same `π - …` title, but only when the tab still has its default number label or a title it set earlier.
 
-## Privacy and cost
+## Privacy
 
-Up to 500 characters of your first prompt go to the naming model's provider, without code blocks, URLs or expanded skill bodies. In testing, a name cost about $0.00006 with Flash-Lite or the decision model. Subscription models add no charge but use a little of your plan's quota. Google's free models, such as Gemma, fall under its free-tier terms, which allow Google to use requests to improve its products.
+- **Without an entry:** nothing is sent anywhere.
+- **With an entry:** up to eight keywords go to that one model's provider, under that provider's terms. Scrubbing removes things with a recognizable shape: numbers, emails, links, paths, code and keys. It can't recognize ordinary words that are sensitive by meaning, such as people's names, places or medical terms. Those can still appear among the keywords.
+- **The name itself:** whether made locally or remotely, it is stored with the session and shown in `/resume`, the terminal title and, in Herdr, the tab label. Anyone who can see your screen or window list sees the topic.
 
 ## Remove
 

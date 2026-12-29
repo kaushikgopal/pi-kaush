@@ -2,7 +2,7 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -13,18 +13,12 @@ type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 const PROMPT =
   "my postgres queries are hanging, there's a lock on the orders table";
 const FLASH_LITE = "google/gemini-flash-lite-latest";
-const HAIKU = "anthropic/claude-haiku-5-5";
-const GEMMA = "google/gemma-4-31b-it";
-
-const PRICES: Record<string, { input: number; output: number }> = {
-  [FLASH_LITE]: { input: 0.3, output: 2.5 },
-  [HAIKU]: { input: 0.1, output: 0.5 },
-  [GEMMA]: { input: 0, output: 0 },
-};
+const HAIKU = "claude-code/claude-haiku-5-5";
+const DECISION = "google-decisions/gemini-decision-2";
 
 interface Options {
   name?: string;
-  decision?: "ok" | "unsure" | "missing" | "error";
+  decision?: "ok" | "missing" | "error";
   /** Logged-in chat models and their reply; "error" fails the request. */
   chat?: Record<string, string>;
   mode?: string;
@@ -63,37 +57,34 @@ function setup(options: Options = {}) {
   const chat = options.chat ?? {};
   const models = Object.keys(chat).map((ref) => {
     const slash = ref.indexOf("/");
-    return {
-      provider: ref.slice(0, slash),
-      id: ref.slice(slash + 1),
-      input: ["text"],
-      cost: PRICES[ref] ?? { input: 1, output: 1 },
-    };
+    return { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
   });
+  /** Everything any model was sent, to prove only keywords leave. */
+  const sent: string[] = [];
   const classify = vi.fn(async (_model: unknown, context: any) => {
+    sent.push(JSON.stringify(context));
     if (decision === "error") return { stopReason: "error", answers: {} };
     const scores: Record<string, number> = {
       postgres: 0.9,
       lock: 0.95,
       orders: 0.8,
-      hanging: 0.6,
     };
     const answers: Record<string, unknown> = {};
     for (const [key, question] of Object.entries<any>(context.questions)) {
       const word = (
         /"(.+?)"/.exec(question.instructions)?.[1] ?? ""
       ).toLowerCase();
-      const p = decision === "unsure" ? 0.1 : (scores[word] ?? 0.1);
-      answers[key] = { type: "bool", probability: p };
+      answers[key] = { type: "bool", probability: scores[word] ?? 0.1 };
     }
     return { stopReason: "stop", answers };
   });
   const asked: string[] = [];
   const streamSimple = vi.fn(
-    (model: { provider: string; id: string }, _context: unknown) => ({
+    (model: { provider: string; id: string }, context: any) => ({
       result: async () => {
         const ref = `${model.provider}/${model.id}`;
         asked.push(ref);
+        sent.push(JSON.stringify(context.messages));
         const reply = chat[ref];
         if (reply === "error") return { stopReason: "error", content: [] };
         return { stopReason: "stop", content: [{ type: "text", text: reply }] };
@@ -102,7 +93,7 @@ function setup(options: Options = {}) {
   );
   const ctx = {
     mode: options.mode ?? "tui",
-    cwd: options.cwd ?? "/work/api",
+    cwd: options.cwd ?? workFolder("api"),
     sessionManager: {
       getBranch: () =>
         (options.history ?? []).map((text) => ({
@@ -111,12 +102,10 @@ function setup(options: Options = {}) {
         })),
     },
     modelRegistry: {
-      getAvailable: () => models,
-      isUsingOAuth: () => false,
-      findOfType: (_type: string, provider: string) =>
-        decision === "missing" || provider !== "google-decisions"
-          ? undefined
-          : { id: "d" },
+      findOfType: (_type: string, provider: string, id: string) =>
+        decision !== "missing" && `${provider}/${id}` === DECISION
+          ? { id }
+          : undefined,
       find: (provider: string, id: string) =>
         models.find((m) => m.provider === provider && m.id === id),
       hasConfiguredAuth: () => true,
@@ -135,7 +124,14 @@ function setup(options: Options = {}) {
     await emit("before_agent_start", { prompt: text });
     await settle();
   }
-  return { pi, emit, prompt, classify, streamSimple, asked, exec };
+  return { pi, emit, prompt, classify, streamSimple, asked, sent, exec };
+}
+
+/** A real folder outside any vault, since unresolvable paths stay local. */
+function workFolder(name: string) {
+  const dir = join(mkdtempSync(join(tmpdir(), "work-")), name);
+  mkdirSync(dir);
+  return dir;
 }
 
 async function settle() {
@@ -149,25 +145,46 @@ function useProfiles(yaml?: string) {
   vi.stubEnv("PI_CODING_AGENT_DIR", dir);
 }
 
+const optIn = (...models: string[]) =>
+  useProfiles(
+    `extensions:\n  pi-tab-name:\n    candidates:\n${models.map((m) => `      - model: ${m}\n`).join("")}`,
+  );
+
 beforeEach(() => useProfiles());
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-test("Flash-Lite names the session first", async () => {
+test("without opt-in the name is made locally and nothing is sent", async () => {
   const t = setup({
     decision: "ok",
-    chat: { [FLASH_LITE]: "Postgres orders lock", [HAIKU]: "unused" },
+    chat: { [FLASH_LITE]: "unused", [HAIKU]: "unused" },
   });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
-  expect(t.asked).toEqual([FLASH_LITE]);
+  expect(t.streamSimple).not.toHaveBeenCalled();
   expect(t.classify).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
+
+test("an opted-in model receives only scrubbed keywords", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({ chat: { [FLASH_LITE]: "Postgres Orders Lock" } });
+  await t.emit("session_start");
+  await t.prompt(
+    "email ops@example.com about invoice 48213, the postgres lock on orders, see ~/notes/db.md and https://example.com/x",
+  );
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
+  const sent = t.sent.join(" ");
+  for (const secret of ["ops@example.com", "48213", "~/notes", "example.com"]) {
+    expect(sent).not.toContain(secret);
+  }
+  expect(sent).toContain("<keywords>email invoice postgres lock orders");
 });
 
 test("naming runs in the background and never delays the agent", async () => {
+  optIn(FLASH_LITE);
   const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
   let release: (() => void) | undefined;
   const gate = new Promise<void>((r) => (release = r));
@@ -189,145 +206,108 @@ test("naming runs in the background and never delays the agent", async () => {
   expect(t.pi.setSessionName).toHaveBeenCalledTimes(1);
 });
 
-test("a failed Flash-Lite falls back to the decision model", async () => {
-  const t = setup({ decision: "ok", chat: { [FLASH_LITE]: "error" } });
-  await t.emit("session_start");
-  await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock orders");
-});
-
-test("without Google, the cheapest small model you're logged into is used", async () => {
-  const t = setup({ chat: { [HAIKU]: "Postgres Lock Debugging" } });
-  await t.emit("session_start");
-  await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock debugging");
-});
-
-test("an unsure decision model hands off to the next model", async () => {
+test("the first usable opted-in model is the only one asked", async () => {
+  optIn("openai/not-logged-in", HAIKU, FLASH_LITE);
   const t = setup({
-    decision: "unsure",
-    chat: { [FLASH_LITE]: "error", [HAIKU]: "Orders table lock" },
-  });
-  await t.emit("session_start");
-  await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("orders table lock");
-});
-
-test("naming gives up after three failed requests", async () => {
-  const t = setup({
-    decision: "error",
-    chat: { [FLASH_LITE]: "error", [HAIKU]: "error", [GEMMA]: "never asked" },
-  });
-  await t.emit("session_start");
-  await t.prompt();
-  expect(t.asked).toEqual([FLASH_LITE, HAIKU]);
-  expect(t.classify).toHaveBeenCalledTimes(1);
-  expect(t.pi.setSessionName).not.toHaveBeenCalled();
-});
-
-test("the profiles.yaml entry goes first", async () => {
-  useProfiles(
-    `extensions:\n  pi-tab-name:\n    candidates:\n      - model: ${HAIKU}\n`,
-  );
-  const t = setup({
-    chat: { [FLASH_LITE]: "unused", [HAIKU]: "Haiku title here" },
+    chat: { [FLASH_LITE]: "unused", [HAIKU]: "Orders Table Lock" },
   });
   await t.emit("session_start");
   await t.prompt();
   expect(t.asked).toEqual([HAIKU]);
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("haiku title here");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("orders table lock");
 });
 
-test("an unusable profiles.yaml entry is skipped without a request", async () => {
-  useProfiles(
-    "extensions:\n  pi-tab-name:\n    candidates:\n      - model: openai/not-logged-in\n",
-  );
-  const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
+test("a failed opted-in request falls back locally, never to another provider", async () => {
+  optIn(FLASH_LITE, HAIKU);
+  const t = setup({ chat: { [FLASH_LITE]: "error", [HAIKU]: "unused" } });
   await t.emit("session_start");
   await t.prompt();
   expect(t.asked).toEqual([FLASH_LITE]);
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
 });
 
-test("an invalid profiles.yaml falls back to the built-in order", async () => {
-  useProfiles("extensions: [not, a, map]\n");
-  const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
+test("an opted-in decision model picks among the keywords", async () => {
+  optIn(DECISION);
+  const t = setup({ decision: "ok" });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
+  expect(t.classify).toHaveBeenCalledTimes(1);
+  expect(t.sent.join(" ")).not.toContain("there's a lock on the");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock orders");
 });
 
-test("a resumed unnamed session is named from its first prompt", async () => {
+test("an invalid profiles.yaml means local naming", async () => {
+  useProfiles("extensions: [not, a, map]\n");
+  const t = setup({ chat: { [FLASH_LITE]: "unused" } });
+  await t.emit("session_start");
+  await t.prompt();
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
+
+test("inside an Obsidian vault nothing is sent, even when opted in", async () => {
+  optIn(FLASH_LITE);
+  const vault = mkdtempSync(join(tmpdir(), "vault-"));
+  mkdirSync(join(vault, ".obsidian"));
+  mkdirSync(join(vault, "notes"));
   const t = setup({
-    history: ["hi", "rotate the staging TLS certificates before Friday"],
-    chat: { [FLASH_LITE]: "Staging TLS Rotation" },
+    cwd: join(vault, "notes"),
+    chat: { [FLASH_LITE]: "unused" },
   });
-  const user = vi.fn();
-  t.streamSimple.mockImplementation((model, context: any) => {
-    user(context.messages[0].content[0].text);
-    return {
-      result: async () => ({
-        stopReason: "stop",
-        content: [{ type: "text", text: "Staging TLS Rotation" }],
-      }),
-    };
+  await t.emit("session_start");
+  await t.prompt();
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
+
+test("a resumed unnamed session is named locally from its first prompt", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({
+    history: ["hi", "rotate the staging certificates before friday"],
+    chat: { [FLASH_LITE]: "unused" },
   });
   await t.emit("session_start", { reason: "resume" });
-  await t.prompt("now check the Q4 estimated payment");
-  expect(user.mock.calls[0]?.[0]).toContain(
-    "rotate the staging TLS certificates",
+  await t.prompt("now check the load balancer config");
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith(
+    "rotate staging certificates",
   );
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("staging tls rotation");
 });
 
 test("a fork replaces its inherited name from the fork's first prompt", async () => {
+  optIn(FLASH_LITE);
   const t = setup({
     name: "parent topic",
     history: ["the parent's original prompt about kafka"],
-    chat: { [FLASH_LITE]: "Postgres orders lock" },
-  });
-  const user = vi.fn();
-  const original = t.streamSimple.getMockImplementation()!;
-  t.streamSimple.mockImplementation((model, context: any) => {
-    user(context.messages[0].content[0].text);
-    return original(model, context);
+    chat: { [FLASH_LITE]: "Postgres Orders Lock" },
   });
   await t.emit("session_start", { reason: "fork" });
   await t.prompt();
-  expect(user.mock.calls[0]?.[0]).toContain("postgres queries");
+  expect(t.sent.join(" ")).toContain("postgres");
+  expect(t.sent.join(" ")).not.toContain("kafka");
   expect(t.pi.getSessionName()).toBe("postgres orders lock");
 });
 
 test("a /name inside a fork wins over naming", async () => {
-  const t = setup({
-    name: "parent topic",
-    chat: { [FLASH_LITE]: "unused" },
-  });
+  const t = setup({ name: "parent topic" });
   await t.emit("session_start", { reason: "fork" });
   t.pi.setSessionName("fork topic");
   await t.prompt();
-  expect(t.streamSimple).not.toHaveBeenCalled();
   expect(t.pi.getSessionName()).toBe("fork topic");
 });
 
-test("with no usable model nothing happens and nothing retries", async () => {
-  const t = setup();
-  await t.emit("session_start");
-  await t.prompt();
-  await t.prompt("another prompt about kafka consumers");
-  expect(t.streamSimple).not.toHaveBeenCalled();
-  expect(t.classify).not.toHaveBeenCalled();
-  expect(t.pi.setSessionName).not.toHaveBeenCalled();
-});
-
 test("a failed attempt is not repeated on later prompts", async () => {
+  optIn(FLASH_LITE);
   const t = setup({ chat: { [FLASH_LITE]: "error" } });
   await t.emit("session_start");
   await t.prompt();
   await t.prompt("another prompt about kafka consumers");
   expect(t.asked).toEqual([FLASH_LITE]);
+  expect(t.pi.setSessionName).toHaveBeenCalledTimes(1);
 });
 
-test("a manually named session never calls a model", async () => {
+test("a manually named session is left alone", async () => {
+  optIn(FLASH_LITE);
   const t = setup({
     name: "Release Checklist",
     chat: { [FLASH_LITE]: "unused" },
@@ -339,6 +319,7 @@ test("a manually named session never calls a model", async () => {
 });
 
 test("a /name during an attempt wins over the generated name", async () => {
+  optIn(FLASH_LITE);
   const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
   await t.emit("session_start");
   await t.emit("before_agent_start", { prompt: PROMPT });
@@ -349,38 +330,63 @@ test("a /name during an attempt wins over the generated name", async () => {
 });
 
 test("short prompts wait for the first prompt with real words", async () => {
-  const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
+  const t = setup();
   await t.emit("session_start");
   await t.prompt("hi");
-  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).not.toHaveBeenCalled();
   await t.prompt();
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
 });
 
-test("headless runs never spend a request", async () => {
+test("headless runs never name", async () => {
+  optIn(FLASH_LITE);
   const t = setup({ mode: "print", chat: { [FLASH_LITE]: "unused" } });
   await t.emit("session_start");
   await t.prompt();
   expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).not.toHaveBeenCalled();
+});
+
+test("generated names are lowercase, acronyms included", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({ chat: { [FLASH_LITE]: "API PR Review for iOS" } });
+  await t.emit("session_start");
+  await t.prompt("review the API PR for the iOS client");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("api pr review for ios");
+});
+
+test("local names are lowercase too", async () => {
+  const t = setup();
+  await t.emit("session_start");
+  await t.prompt("review the API PR for the iOS client");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("api pr ios");
+});
+
+test("names typed with /name keep their case", async () => {
+  const t = setup();
+  await t.emit("session_start");
+  t.pi.setSessionName("API Migration Q3");
+  await t.prompt();
+  expect(t.pi.getSessionName()).toBe("API Migration Q3");
 });
 
 test("outside Herdr no herdr command runs", async () => {
   vi.stubEnv("HERDR_ENV", "");
-  const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
+  const t = setup();
   await t.emit("session_start");
   await t.prompt();
   expect(t.exec).not.toHaveBeenCalled();
 });
 
-test("in Herdr a numbered tab gets Pi's title", async () => {
+test("in Herdr a numbered tab gets Pi's title, folder case kept", async () => {
   vi.stubEnv("HERDR_ENV", "1");
   vi.stubEnv("HERDR_TAB_ID", "w1:t2");
-  const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
+  const t = setup({ cwd: workFolder("MyApp") });
   await t.emit("session_start");
   await t.prompt();
   expect(t.exec).toHaveBeenLastCalledWith(
     "herdr",
-    ["tab", "rename", "w1:t2", "π - postgres orders lock - api"],
+    ["tab", "rename", "w1:t2", "π - postgres queries hanging - MyApp"],
     { timeout: 1000 },
   );
 });
@@ -388,53 +394,101 @@ test("in Herdr a numbered tab gets Pi's title", async () => {
 test("in Herdr a hand-labelled tab is left alone", async () => {
   vi.stubEnv("HERDR_ENV", "1");
   vi.stubEnv("HERDR_TAB_ID", "w1:t2");
-  const t = setup({
-    herdrLabel: "logs",
-    chat: { [FLASH_LITE]: "Postgres orders lock" },
-  });
+  const t = setup({ herdrLabel: "logs" });
   await t.emit("session_start");
   await t.prompt();
   expect(t.exec).toHaveBeenCalledTimes(1);
   expect(t.exec.mock.calls[0]?.[1]).toEqual(["tab", "get", "w1:t2"]);
 });
 
-test("generated names are lowercase, acronyms included", async () => {
-  const t = setup({ chat: { [FLASH_LITE]: "API PR Review for iOS" } });
-  await t.emit("session_start");
-  await t.prompt("review the API PR for the iOS client");
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("api pr review for ios");
+test("a resumed session whose new prompt repeats its first one stays local", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({ history: [PROMPT], chat: { [FLASH_LITE]: "unused" } });
+  await t.emit("session_start", { reason: "resume" });
+  await t.prompt(PROMPT);
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
 });
 
-test("decision-model names are lowercase too", async () => {
-  const t = setup({ decision: "ok", chat: { [FLASH_LITE]: "error" } });
+test("a symlink into an Obsidian vault stays local", async () => {
+  optIn(FLASH_LITE);
+  const vault = mkdtempSync(join(tmpdir(), "vault-"));
+  mkdirSync(join(vault, ".obsidian"));
+  mkdirSync(join(vault, "notes"));
+  const link = join(mkdtempSync(join(tmpdir(), "outside-")), "notes");
+  symlinkSync(join(vault, "notes"), link);
+  const t = setup({ cwd: link, chat: { [FLASH_LITE]: "unused" } });
   await t.emit("session_start");
-  await t.prompt(
-    "my Postgres queries are hanging, there's a lock on the Orders table",
-  );
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock orders");
-});
-
-test("names typed with /name keep their case", async () => {
-  const t = setup({ chat: { [FLASH_LITE]: "unused" } });
-  await t.emit("session_start");
-  t.pi.setSessionName("API Migration Q3");
   await t.prompt();
   expect(t.streamSimple).not.toHaveBeenCalled();
-  expect(t.pi.getSessionName()).toBe("API Migration Q3");
 });
 
-test("in Herdr the folder name keeps its case", async () => {
-  vi.stubEnv("HERDR_ENV", "1");
-  vi.stubEnv("HERDR_TAB_ID", "w1:t2");
+test("an unresolvable working folder stays local", async () => {
+  optIn(FLASH_LITE);
   const t = setup({
-    cwd: "/work/MyApp",
-    chat: { [FLASH_LITE]: "Postgres Orders Lock" },
+    cwd: join(tmpdir(), "does-not-exist-pi-tab-name"),
+    chat: { [FLASH_LITE]: "unused" },
   });
   await t.emit("session_start");
   await t.prompt();
-  expect(t.exec).toHaveBeenLastCalledWith(
-    "herdr",
-    ["tab", "rename", "w1:t2", "π - postgres orders lock - MyApp"],
-    { timeout: 1000 },
-  );
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
+
+test("a provider that never settles times out to the local name", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    optIn(FLASH_LITE);
+    const t = setup({ chat: { [FLASH_LITE]: "unused" } });
+    t.streamSimple.mockImplementation(() => ({
+      result: () => new Promise(() => {}),
+    }));
+    await t.emit("session_start");
+    await t.prompt();
+    expect(t.pi.setSessionName).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_600);
+    await settle();
+    expect(t.pi.setSessionName).toHaveBeenCalledWith(
+      "postgres queries hanging",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a fork renamed to its inherited name keeps it", async () => {
+  const t = setup({ name: "parent topic" });
+  await t.emit("session_start", { reason: "fork" });
+  t.pi.setSessionName("parent topic");
+  await t.prompt();
+  expect(t.pi.setSessionName).toHaveBeenCalledTimes(1);
+  expect(t.pi.getSessionName()).toBe("parent topic");
+});
+
+test("a throwing model registry falls back to the local name", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({ chat: { [FLASH_LITE]: "unused" } });
+  await t.emit("session_start");
+  t.streamSimple.mockImplementation(() => {
+    throw new Error("provider exploded");
+  });
+  await t.prompt();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
+
+test("a throwing setSessionName never escapes as an unhandled rejection", async () => {
+  const t = setup();
+  t.pi.setSessionName.mockImplementation(() => {
+    throw new Error("session closed");
+  });
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  try {
+    await t.emit("session_start");
+    await t.prompt();
+    await settle();
+    expect(unhandled).not.toHaveBeenCalled();
+  } finally {
+    process.off("unhandledRejection", unhandled);
+  }
 });

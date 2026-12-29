@@ -3,6 +3,7 @@ import {
   candidateWords,
   cleanTitle,
   isDefaultHerdrLabel,
+  localName,
   pickWords,
   promptText,
 } from "../src/naming.ts";
@@ -51,4 +52,45 @@ test("herdr tab labels count as default only when numbered or ours", () => {
   expect(isDefaultHerdrLabel("π - old name - api", 3)).toBe(true);
   expect(isDefaultHerdrLabel("logs", 3)).toBe(false);
   expect(isDefaultHerdrLabel("2", 3)).toBe(false);
+});
+
+test("scrubbing removes identifying fragments before any word is kept", () => {
+  const words = candidateWords(
+    promptText(
+      "email jane@acme.com about invoice 48213 for the Chase card, see ~/docs/tax.pdf, `sk-live-abc` and ssh://host/x",
+    ),
+  ).map((w) => w.text);
+  expect(words).toEqual(["email", "invoice", "Chase", "card"]);
+});
+
+test("keys, hashes and long tokens are never keywords", () => {
+  const words = candidateWords(
+    "deploy aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1 with token abcdefghijklmnopqrstuvwxyz",
+  ).map((w) => w.text);
+  expect(words).toEqual(["deploy", "token"]);
+});
+
+test("at most eight keywords leave the prompt", () => {
+  expect(
+    candidateWords(
+      "alpha bravo charlie delta echo foxtrot golf hotel india juliet",
+    ),
+  ).toHaveLength(8);
+});
+
+test("local names skip generic request verbs when they can", () => {
+  expect(localName(candidateWords("fix the flaky checkout tests in ci"))).toBe(
+    "flaky checkout tests",
+  );
+  expect(localName(candidateWords("review and fix"))).toBe("review fix");
+  expect(localName(candidateWords("hi"))).toBeUndefined();
+});
+
+test("handles, bare domains and links without // are scrubbed", () => {
+  const words = candidateWords(
+    promptText(
+      "ask @alice about internal.example.com, mailto:bob@x.io, file:secrets urn:isbn:123 and C:\\Users\\kg\\tax",
+    ),
+  ).map((w) => w.text);
+  expect(words).toEqual(["ask"]);
 });
