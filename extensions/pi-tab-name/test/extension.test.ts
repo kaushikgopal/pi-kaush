@@ -168,19 +168,27 @@ test("without opt-in the name is made locally and nothing is sent", async () => 
   expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
 });
 
-test("an opted-in model receives only scrubbed keywords", async () => {
+test("an opted-in model receives the prompt as typed", async () => {
   optIn(FLASH_LITE);
   const t = setup({ chat: { [FLASH_LITE]: "Postgres Orders Lock" } });
+  const typed =
+    "email ops@example.com about invoice 48213, the postgres lock on orders";
   await t.emit("session_start");
-  await t.prompt(
-    "email ops@example.com about invoice 48213, the postgres lock on orders, see ~/notes/db.md and https://example.com/x",
-  );
+  await t.prompt(`<skill name="tdd">long skill body</skill> ${typed}`);
   expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres orders lock");
   const sent = t.sent.join(" ");
-  for (const secret of ["ops@example.com", "48213", "~/notes", "example.com"]) {
-    expect(sent).not.toContain(secret);
-  }
-  expect(sent).toContain("<keywords>email invoice postgres lock orders");
+  expect(sent).toContain(typed);
+  expect(sent).not.toContain("long skill body");
+});
+
+test("without opt-in no prompt text leaves, even with identifiers", async () => {
+  const t = setup({ chat: { [FLASH_LITE]: "unused" } });
+  await t.emit("session_start");
+  await t.prompt(
+    "email ops@example.com about invoice 48213 and the postgres lock",
+  );
+  expect(t.sent).toEqual([]);
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("email invoice postgres");
 });
 
 test("naming runs in the background and never delays the agent", async () => {
@@ -226,13 +234,13 @@ test("a failed opted-in request falls back locally, never to another provider", 
   expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
 });
 
-test("an opted-in decision model picks among the keywords", async () => {
+test("an opted-in decision model sees the prompt and picks among its keywords", async () => {
   optIn(DECISION);
   const t = setup({ decision: "ok" });
   await t.emit("session_start");
   await t.prompt();
   expect(t.classify).toHaveBeenCalledTimes(1);
-  expect(t.sent.join(" ")).not.toContain("there's a lock on the");
+  expect(t.sent.join(" ")).toContain("there's a lock on the");
   expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock orders");
 });
 

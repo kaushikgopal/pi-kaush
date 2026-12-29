@@ -48,6 +48,16 @@ export interface Candidate {
   /** Position of its first appearance, used to keep prompt order. */
   index: number;
 }
+/**
+ * The prompt as the user typed it, up to PROMPT_CHARS: only skill bodies Pi
+ * expanded into it are removed. This is what an opted-in model receives.
+ */
+export function typedPrompt(prompt: string): string {
+  return prompt
+    .replace(/<skill\b[^>]*>[\s\S]*?<\/skill>/g, " ")
+    .trim()
+    .slice(0, PROMPT_CHARS);
+}
 
 /**
  * The typed part of a prompt with identifying fragments removed: expanded
