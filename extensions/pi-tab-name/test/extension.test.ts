@@ -2,7 +2,10 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { afterEach, expect, test, vi } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import tabName from "../src/index.ts";
 
 type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
@@ -26,6 +29,8 @@ interface Options {
   chat?: Record<string, string>;
   mode?: string;
   herdrLabel?: string;
+  /** Earlier user prompts already in the session branch. */
+  history?: string[];
 }
 
 function setup(options: Options = {}) {
@@ -95,6 +100,13 @@ function setup(options: Options = {}) {
   const ctx = {
     mode: options.mode ?? "tui",
     cwd: "/work/api",
+    sessionManager: {
+      getBranch: () =>
+        (options.history ?? []).map((text) => ({
+          type: "message",
+          message: { role: "user", content: [{ type: "text", text }] },
+        })),
+    },
     modelRegistry: {
       getAvailable: () => models,
       isUsingOAuth: () => false,
@@ -126,6 +138,15 @@ function setup(options: Options = {}) {
 async function settle() {
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
 }
+
+/** Points Pi's agent dir at a temp dir holding this profiles.yaml, if any. */
+function useProfiles(yaml?: string) {
+  const dir = mkdtempSync(join(tmpdir(), "pi-tab-name-"));
+  if (yaml !== undefined) writeFileSync(join(dir, "profiles.yaml"), yaml);
+  vi.stubEnv("PI_CODING_AGENT_DIR", dir);
+}
+
+beforeEach(() => useProfiles());
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -201,8 +222,10 @@ test("naming gives up after three failed requests", async () => {
   expect(t.pi.setSessionName).not.toHaveBeenCalled();
 });
 
-test("PI_TAB_NAME_MODEL goes first", async () => {
-  vi.stubEnv("PI_TAB_NAME_MODEL", HAIKU);
+test("the profiles.yaml entry goes first", async () => {
+  useProfiles(
+    `extensions:\n  pi-tab-name:\n    candidates:\n      - model: ${HAIKU}\n`,
+  );
   const t = setup({
     chat: { [FLASH_LITE]: "unused", [HAIKU]: "Haiku title here" },
   });
@@ -212,12 +235,73 @@ test("PI_TAB_NAME_MODEL goes first", async () => {
   expect(t.pi.setSessionName).toHaveBeenCalledWith("Haiku title here");
 });
 
-test("an unusable PI_TAB_NAME_MODEL is skipped without a request", async () => {
-  vi.stubEnv("PI_TAB_NAME_MODEL", "openai/not-logged-in");
+test("an unusable profiles.yaml entry is skipped without a request", async () => {
+  useProfiles(
+    "extensions:\n  pi-tab-name:\n    candidates:\n      - model: openai/not-logged-in\n",
+  );
   const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
   await t.emit("session_start");
   await t.prompt();
   expect(t.asked).toEqual([FLASH_LITE]);
+});
+
+test("an invalid profiles.yaml falls back to the built-in order", async () => {
+  useProfiles("extensions: [not, a, map]\n");
+  const t = setup({ chat: { [FLASH_LITE]: "Postgres orders lock" } });
+  await t.emit("session_start");
+  await t.prompt();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("Postgres orders lock");
+});
+
+test("a resumed unnamed session is named from its first prompt", async () => {
+  const t = setup({
+    history: ["hi", "plan year-end tax moves and HSA"],
+    chat: { [FLASH_LITE]: "Year-End Tax Planning" },
+  });
+  const user = vi.fn();
+  t.streamSimple.mockImplementation((model, context: any) => {
+    user(context.messages[0].content[0].text);
+    return {
+      result: async () => ({
+        stopReason: "stop",
+        content: [{ type: "text", text: "Year-End Tax Planning" }],
+      }),
+    };
+  });
+  await t.emit("session_start", { reason: "resume" });
+  await t.prompt("now check the Q4 estimated payment");
+  expect(user.mock.calls[0]?.[0]).toContain("plan year-end tax moves");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("Year-End Tax Planning");
+});
+
+test("a fork replaces its inherited name from the fork's first prompt", async () => {
+  const t = setup({
+    name: "parent topic",
+    history: ["the parent's original prompt about kafka"],
+    chat: { [FLASH_LITE]: "Postgres orders lock" },
+  });
+  const user = vi.fn();
+  const original = t.streamSimple.getMockImplementation()!;
+  t.streamSimple.mockImplementation((model, context: any) => {
+    user(context.messages[0].content[0].text);
+    return original(model, context);
+  });
+  await t.emit("session_start", { reason: "fork" });
+  await t.prompt();
+  expect(user.mock.calls[0]?.[0]).toContain("postgres queries");
+  expect(t.pi.getSessionName()).toBe("Postgres orders lock");
+});
+
+test("a /name inside a fork wins over naming", async () => {
+  const t = setup({
+    name: "parent topic",
+    chat: { [FLASH_LITE]: "unused" },
+  });
+  await t.emit("session_start", { reason: "fork" });
+  t.pi.setSessionName("fork topic");
+  await t.prompt();
+  expect(t.streamSimple).not.toHaveBeenCalled();
+  expect(t.pi.getSessionName()).toBe("fork topic");
 });
 
 test("with no usable model nothing happens and nothing retries", async () => {

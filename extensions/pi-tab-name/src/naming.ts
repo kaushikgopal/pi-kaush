@@ -106,3 +106,32 @@ export function piTitle(name: string, folder: string): string {
 export function isDefaultHerdrLabel(label: string, number: number): boolean {
   return label === String(number) || label.startsWith("π - ");
 }
+
+/**
+ * The first user prompt in a session branch with at least MIN_WORDS candidate
+ * words, so a resumed session is named from how it began.
+ */
+export function firstPromptInHistory(
+  entries: readonly unknown[],
+): string | undefined {
+  for (const entry of entries) {
+    const message = (entry as { type?: string; message?: unknown }).message as
+      | { role?: string; content?: unknown }
+      | undefined;
+    if ((entry as { type?: string }).type !== "message") continue;
+    if (message?.role !== "user") continue;
+    const text = promptText(textOf(message.content));
+    if (candidateWords(text).length >= MIN_WORDS) return text;
+  }
+  return undefined;
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((part) =>
+      part?.type === "text" && typeof part.text === "string" ? [part.text] : [],
+    )
+    .join("\n");
+}

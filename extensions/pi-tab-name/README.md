@@ -18,9 +18,11 @@ pi install ~/dev/oss/pi-kaush/extensions/pi-tab-name
 
 Naming runs in the background after your first prompt with at least two real words, so `hi` or `go on` doesn't use up the attempt. The agent never waits for it.
 
+The name comes from the session's first real prompt. When you resume or reload an unnamed session, that prompt comes from its history. A `/fork` starts with its parent's name; naming replaces it from the first prompt you send in the fork.
+
 It tries models in this order, skipping any you aren't logged into:
 
-1. `PI_TAB_NAME_MODEL`, if you set it.
+1. Your `profiles.yaml` entry, if you added one.
 2. `google/gemini-flash-lite-latest`. It gave the best names in testing.
 3. `google-decisions/gemini-decision-2`, if [`@pi-kaush/pi-gemini-decisions`](../pi-gemini-decisions) is installed. It picks the three most telling words from your prompt.
 4. Other small models: Flash-Lite, Haiku, Luna, Nano and Mini lines from any provider. Subscription logins come first, because a request adds no charge. The rest follow by catalog price.
@@ -30,19 +32,23 @@ A skipped model costs no request. A model that errors, takes longer than 2.5 sec
 
 Your prompt is sent as quoted text, so instructions inside it, like "just reply ok", don't become the name.
 
-A name you set with `/name` always wins. If the session already has one, no model is called. If you run `/name` while naming is in progress, the generated name is dropped.
+A name you set with `/name` always wins, including inside a fork. If the session already has one, no model is called. If you run `/name` while naming is in progress, the generated name is dropped.
 
 Nothing runs in print mode, JSON mode or subagents.
 
 ## Choose the model
 
-To put one model first, set `PI_TAB_NAME_MODEL` to its `provider/id` in the environment that starts Pi:
+To choose the models yourself, add an entry under `extensions` in `~/.pi/agent/profiles.yaml`. Subagent and `/model` listings don't show it:
 
-```fish
-set -Ux PI_TAB_NAME_MODEL claude-code/claude-haiku-5-5
+```yaml
+extensions:
+  pi-tab-name:
+    candidates:
+      - model: claude-code/claude-haiku-5-5
+      - model: google-decisions/gemini-decision-1
 ```
 
-It accepts any chat model you're logged into, or a decision model such as `google-decisions/gemini-decision-1`. If that model is missing or fails, naming falls back to the order above.
+Candidates can be chat models you're logged into or decision models, and are tried in order. A candidate's optional `thinkingLevel` is passed to the model; without it, the model doesn't think. If the file, the entry or every candidate is missing or fails, naming falls back to the order above.
 
 ## Where the name shows
 

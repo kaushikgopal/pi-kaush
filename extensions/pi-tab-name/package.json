@@ -41,6 +41,9 @@
       "optional": true
     }
   },
+  "dependencies": {
+    "@pi-kaush/pi-model-profiles": "^0.1.4"
+  },
   "engines": {
     "node": ">=20"
   },

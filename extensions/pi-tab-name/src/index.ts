@@ -5,16 +5,19 @@
  * which Ghostty and Rex already show. Herdr stops pane titles at its own tab
  * bar, so the name is copied to a default-labelled Herdr tab.
  *
- * Models come from what the user is already logged into (see models.ts). A
- * missing model or credential is skipped without a request; after
- * MAX_ATTEMPTS failed requests, or when nothing is available, nothing happens.
+ * Models come from `extensions.pi-tab-name` in profiles.yaml, then from what
+ * the user is already logged into (see models.ts). A missing model or
+ * credential is skipped without a request; after MAX_ATTEMPTS failed
+ * requests, or when nothing is available, nothing happens.
  */
 
 import { basename } from "node:path";
-import type {
-  ExtensionAPI,
-  ExtensionContext,
+import {
+  getAgentDir,
+  type ExtensionAPI,
+  type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { loadExtensionModels } from "@pi-kaush/pi-model-profiles";
 import {
   DECISION_MODEL,
   MAX_ATTEMPTS,
@@ -25,6 +28,7 @@ import {
 import {
   candidateWords,
   cleanTitle,
+  firstPromptInHistory,
   isDefaultHerdrLabel,
   MIN_WORDS,
   pickWords,
@@ -33,7 +37,7 @@ import {
   type Candidate,
 } from "./naming.ts";
 
-export const MODEL_ENV = "PI_TAB_NAME_MODEL";
+export const PROFILE_ENTRY = "pi-tab-name";
 export const ATTEMPT_TIMEOUT_MS = 2_500;
 export const HERDR_TIMEOUT_MS = 1_000;
 /** Room for a short title, plus models that think a little regardless. */
@@ -46,21 +50,33 @@ export default function tabName(pi: ExtensionAPI) {
   // "waiting" until a prompt with enough words; then one attempt, ever.
   let state: "waiting" | "naming" | "done" = "waiting";
   let job: AbortController | undefined;
+  // A fork copies its parent's name; it is replaced from the fork's own
+  // first prompt unless the user renames the fork.
+  let inherited: string | undefined;
+  let forked = false;
 
   function stop() {
     job?.abort();
     job = undefined;
   }
 
-  pi.on("session_start", (_event, ctx) => {
-    stop();
+  /** True while the session has no name of its own. */
+  function unnamed() {
     const name = pi.getSessionName();
-    state = name ? "done" : "waiting";
+    return !name || name === inherited;
+  }
+
+  pi.on("session_start", (event, ctx) => {
+    stop();
+    forked = event.reason === "fork";
+    inherited = forked ? pi.getSessionName() : undefined;
+    state = unnamed() ? "waiting" : "done";
+    const name = pi.getSessionName();
     if (name) void syncHerdr(pi, ctx, name);
   });
 
   pi.on("session_info_changed", (event, ctx) => {
-    if (!event.name) return;
+    if (!event.name || event.name === inherited) return;
     // Covers `/name` during an attempt: the manual name wins.
     state = "done";
     stop();
@@ -71,11 +87,14 @@ export default function tabName(pi: ExtensionAPI) {
 
   pi.on("before_agent_start", (event, ctx) => {
     if (state !== "waiting" || ctx.mode !== "tui") return;
-    if (pi.getSessionName()) {
+    if (!unnamed()) {
       state = "done";
       return;
     }
-    const prompt = promptText(event.prompt);
+    // A fork's history is its parent's, so only a fork names from the new prompt.
+    const prompt =
+      (!forked && firstPromptInHistory(ctx.sessionManager.getBranch())) ||
+      promptText(event.prompt);
     const words = candidateWords(prompt);
     if (words.length < MIN_WORDS) return;
     state = "naming";
@@ -103,7 +122,7 @@ export default function tabName(pi: ExtensionAPI) {
       const name = await run(
         AbortSignal.any([signal, AbortSignal.timeout(ATTEMPT_TIMEOUT_MS)]),
       ).catch(() => undefined);
-      if (signal.aborted || pi.getSessionName()) return;
+      if (signal.aborted || !unnamed()) return;
       if (name) {
         pi.setSessionName(name);
         return;
@@ -115,7 +134,6 @@ export default function tabName(pi: ExtensionAPI) {
 function attemptsFor(ctx: ExtensionContext): Attempt[] {
   const registry = ctx.modelRegistry;
   const decision = parseModelRef(DECISION_MODEL)!;
-  const override = process.env[MODEL_ENV];
   return rankAttempts(
     registry.getAvailable().map((m) => ({
       provider: m.provider,
@@ -125,7 +143,8 @@ function attemptsFor(ctx: ExtensionContext): Attempt[] {
       subscription: registry.isUsingOAuth(m),
     })),
     {
-      ...(override ? { override } : {}),
+      // Invalid profiles.yaml content yields no candidates: use the defaults.
+      configured: loadExtensionModels(getAgentDir(), PROFILE_ENTRY).candidates,
       hasDecision: !!registry.findOfType(
         "classifier",
         decision.provider,
@@ -153,7 +172,7 @@ function prepare(
   }
   const model = registry.find(attempt.provider, attempt.id);
   if (!model || !registry.hasConfiguredAuth(model)) return undefined;
-  return (signal) => write(ctx, model, prompt, signal);
+  return (signal) => write(ctx, model, prompt, attempt.thinkingLevel, signal);
 }
 
 async function decide(
@@ -191,13 +210,25 @@ async function decide(
   );
 }
 
+type Reasoning = NonNullable<
+  NonNullable<
+    Parameters<ExtensionContext["modelRegistry"]["streamSimple"]>[2]
+  >["reasoning"]
+>;
+
 async function write(
   ctx: ExtensionContext,
   model: Parameters<ExtensionContext["modelRegistry"]["streamSimple"]>[0],
   prompt: string,
+  thinkingLevel: string | undefined,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  // streamSimple without `reasoning` asks each provider for no thinking.
+  // Without `reasoning`, streamSimple asks each provider for no thinking.
+  // SAFETY: profiles.yaml validation limits levels to Pi's thinking levels.
+  const reasoning =
+    thinkingLevel && thinkingLevel !== "off"
+      ? { reasoning: thinkingLevel as Reasoning }
+      : {};
   const reply = await ctx.modelRegistry
     .streamSimple(
       model,
@@ -213,7 +244,7 @@ async function write(
           },
         ],
       },
-      { signal, maxTokens: MAX_OUTPUT_TOKENS },
+      { signal, maxTokens: MAX_OUTPUT_TOKENS, ...reasoning },
     )
     .result();
   if (reply.stopReason !== "stop") return undefined;

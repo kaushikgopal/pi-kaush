@@ -29,7 +29,7 @@ test("Flash-Lite leads, then the decision model, small models and Gemma", () => 
       model("openrouter/anthropic/claude-haiku-5.5", 0.1, 0.5),
       model("anthropic/claude-opus-5", 5, 25),
     ],
-    { hasDecision: true },
+    { configured: [], hasDecision: true },
   );
   expect(keys(ranked)).toEqual([
     "chat:google/gemini-flash-lite-latest",
@@ -45,7 +45,7 @@ test("subscription logins come before cheaper paid models", () => {
       model("openai/gpt-5.4-nano", 0.05, 0.4),
       model("openai-codex/gpt-6-luna", 0.1, 0.5, true),
     ],
-    { hasDecision: false },
+    { configured: [], hasDecision: false },
   );
   expect(keys(ranked)).toEqual([
     "chat:openai-codex/gpt-6-luna",
@@ -61,28 +61,38 @@ test("gemini is not mistaken for mini, and specialised variants are skipped", ()
       model("openai/gpt-6-luna-decisions", 0.1, 0),
       model("openai/gpt-4o-mini", 0.15, 0.6),
     ],
-    { hasDecision: false },
+    { configured: [], hasDecision: false },
   );
   expect(keys(ranked)).toEqual(["chat:openai/gpt-4o-mini"]);
 });
 
-test("an explicit model goes first and is not repeated", () => {
+test("configured candidates go first, keep their thinking level, and are not repeated", () => {
   const ranked = rankAttempts(
     [
       model("google/gemini-flash-lite-latest", 0.3, 2.5),
       model("claude-code/claude-haiku-5-5", 0.1, 0.5),
     ],
-    { override: "claude-code/claude-haiku-5-5", hasDecision: false },
+    {
+      configured: [
+        { model: "claude-code/claude-haiku-5-5", thinkingLevel: "low" },
+      ],
+      hasDecision: false,
+    },
   );
-  expect(keys(ranked)).toEqual([
-    "chat:claude-code/claude-haiku-5-5",
-    "chat:google/gemini-flash-lite-latest",
+  expect(ranked).toEqual([
+    {
+      kind: "chat",
+      provider: "claude-code",
+      id: "claude-haiku-5-5",
+      thinkingLevel: "low",
+    },
+    { kind: "chat", provider: "google", id: "gemini-flash-lite-latest" },
   ]);
 });
 
-test("an explicit model outside the chat list is tried as a decision model", () => {
+test("a configured model outside the chat list is tried as a decision model", () => {
   const ranked = rankAttempts([], {
-    override: "google-decisions/gemini-decision-1",
+    configured: [{ model: "google-decisions/gemini-decision-1" }],
     hasDecision: true,
   });
   expect(keys(ranked)).toEqual([
@@ -92,8 +102,11 @@ test("an explicit model outside the chat list is tried as a decision model", () 
 });
 
 test("nothing logged in means nothing to try", () => {
-  expect(rankAttempts([], { hasDecision: false })).toEqual([]);
+  expect(rankAttempts([], { configured: [], hasDecision: false })).toEqual([]);
   expect(
-    rankAttempts([], { override: "nonsense", hasDecision: false }),
+    rankAttempts([], {
+      configured: [{ model: "nonsense" }],
+      hasDecision: false,
+    }),
   ).toEqual([]);
 });

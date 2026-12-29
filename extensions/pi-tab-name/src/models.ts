@@ -25,9 +25,19 @@ export interface ChatModelInfo {
   subscription: boolean;
 }
 
-export type Attempt =
-  | { kind: "chat"; provider: string; id: string }
-  | { kind: "decision"; provider: string; id: string };
+export interface Attempt {
+  kind: "chat" | "decision";
+  provider: string;
+  id: string;
+  /** From a profiles.yaml candidate; otherwise the model gets no thinking. */
+  thinkingLevel?: string;
+}
+
+/** A `profiles.yaml` candidate: `provider/id` plus an optional thinking level. */
+export interface ConfiguredModel {
+  model: string;
+  thinkingLevel?: string;
+}
 
 export function modelKey(m: { provider: string; id: string }): string {
   return `${m.provider}/${m.id}`;
@@ -49,14 +59,14 @@ function namePrice(m: ChatModelInfo): number {
 }
 
 /**
- * Orders the attempts: an explicit choice, Flash-Lite, the decision model,
+ * Orders the attempts: configured candidates, Flash-Lite, the decision model,
  * other small models (subscription logins first, then by catalog price), then
- * Gemma. Models absent from `available` are skipped, except the explicit
- * choice and the decision model, which the caller resolves itself.
+ * Gemma. Models absent from `available` are skipped, except configured
+ * candidates and the decision model, which the caller resolves itself.
  */
 export function rankAttempts(
   available: readonly ChatModelInfo[],
-  options: { override?: string; hasDecision: boolean },
+  options: { configured: readonly ConfiguredModel[]; hasDecision: boolean },
 ): Attempt[] {
   const chat = new Map(
     available
@@ -72,15 +82,17 @@ export function rankAttempts(
     attempts.push(attempt);
   };
 
-  const override = parseModelRef(options.override);
-  if (override) {
+  for (const { model, thinkingLevel } of options.configured) {
+    const parsed = parseModelRef(model);
+    if (!parsed) continue;
     add({
-      kind: chat.has(modelKey(override)) ? "chat" : "decision",
-      ...override,
+      kind: chat.has(modelKey(parsed)) ? "chat" : "decision",
+      ...parsed,
+      ...(thinkingLevel ? { thinkingLevel } : {}),
     });
   }
   const preferred = chat.get(PREFERRED_CHAT);
-  if (preferred) add({ kind: "chat", ...preferred });
+  if (preferred) add({ kind: "chat", ...ref(preferred) });
   if (options.hasDecision) {
     add({ kind: "decision", ...parseModelRef(DECISION_MODEL)! });
   }
@@ -91,12 +103,16 @@ export function rankAttempts(
     modelKey(a).localeCompare(modelKey(b));
   const pool = [...chat.values()];
   for (const m of pool.filter((m) => SMALL.test(m.id)).sort(byCheapest)) {
-    add({ kind: "chat", ...m });
+    add({ kind: "chat", ...ref(m) });
   }
   for (const m of pool
     .filter((m) => FREE_FALLBACK.test(m.id))
     .sort(byCheapest)) {
-    add({ kind: "chat", ...m });
+    add({ kind: "chat", ...ref(m) });
   }
-  return attempts.map(({ kind, provider, id }) => ({ kind, provider, id }));
+  return attempts;
+}
+
+function ref(m: ChatModelInfo): { provider: string; id: string } {
+  return { provider: m.provider, id: m.id };
 }
