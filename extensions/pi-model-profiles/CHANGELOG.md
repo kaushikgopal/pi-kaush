@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Add `loadExtensionModels` for per-extension model ladders under a separate `extensions` section of `profiles.yaml`. Subagent and `/model` listings never show these entries, and reading them never throws.
+
 ## 0.1.2
 
 - Inline a minimal schema example in the missing-config error so a fresh machine can bootstrap without the template file; version `profiles.template.yaml` in the package as the canonical illustration.

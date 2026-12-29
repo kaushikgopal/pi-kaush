@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatProfileCandidate,
   formatProfileGuidance,
+  loadExtensionModels,
   loadModelProfiles,
   parseModelProfiles,
   resolveProfilesPath,
@@ -189,5 +190,74 @@ describe("formatting and selection", () => {
     );
     expect(available).toEqual([{ model: "other/fallback" }]);
     expect(unavailable).toEqual([{ model: "prov/big", thinkingLevel: "max" }]);
+  });
+});
+
+describe("extension models", () => {
+  function agentDir(yaml?: string) {
+    const dir = mkdtempSync(join(tmpdir(), "pi-ext-models-"));
+    if (yaml !== undefined) writeFileSync(join(dir, "profiles.yaml"), yaml);
+    return dir;
+  }
+
+  it("reads one extension's ladder without touching profiles", () => {
+    const dir = agentDir(
+      [
+        "version: 1",
+        "profiles:",
+        "  quick:",
+        "    description: Fast",
+        "    candidates:",
+        "      - model: prov/fast",
+        "extensions:",
+        "  pi-tab-name:",
+        "    candidates:",
+        "      - model: google/flash-lite",
+        "      - model: anthropic/haiku",
+        "        thinkingLevel: off",
+      ].join("\n"),
+    );
+    expect(loadExtensionModels(dir, "pi-tab-name")).toEqual({
+      candidates: [
+        { model: "google/flash-lite" },
+        { model: "anthropic/haiku", thinkingLevel: "off" },
+      ],
+    });
+    expect(
+      Object.keys(loadModelProfiles(join(dir, "profiles.yaml")).profiles),
+    ).toEqual(["quick"]);
+  });
+
+  it("yields no candidates when the file, section or entry is missing", () => {
+    expect(loadExtensionModels(agentDir(), "pi-tab-name")).toEqual({
+      candidates: [],
+    });
+    expect(
+      loadExtensionModels(agentDir("version: 1\n"), "pi-tab-name"),
+    ).toEqual({ candidates: [] });
+    expect(
+      loadExtensionModels(
+        agentDir(
+          "extensions:\n  other:\n    candidates:\n      - model: a/b\n",
+        ),
+        "pi-tab-name",
+      ),
+    ).toEqual({ candidates: [] });
+  });
+
+  it("reports invalid content instead of throwing", () => {
+    const bad = loadExtensionModels(
+      agentDir(
+        "extensions:\n  pi-tab-name:\n    candidates:\n      - model: nope\n",
+      ),
+      "pi-tab-name",
+    );
+    expect(bad.candidates).toEqual([]);
+    expect(bad.error).toContain(
+      'extensions entry "pi-tab-name" candidate 1 must use a canonical provider/model reference',
+    );
+    expect(
+      loadExtensionModels(agentDir("{ not yaml"), "x").error,
+    ).toBeDefined();
   });
 });

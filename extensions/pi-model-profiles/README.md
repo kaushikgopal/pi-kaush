@@ -53,6 +53,24 @@ Validation rules:
   appear at most once per profile, and take an optional thinking level from
   `off, minimal, low, medium, high, xhigh, max`.
 
+### Extension models
+
+An extension that calls a model for its own chores, such as naming a tab or
+planning a compaction, reads its ladder from a separate `extensions` section,
+keyed by package name. These entries are not compute profiles, so subagent
+and `/model` listings never show them:
+
+```yaml
+extensions:
+  pi-tab-name:
+    candidates:
+      - model: google/gemini-flash-lite-latest
+      - model: claude-code/claude-haiku-5-5
+```
+
+Entries use the same candidate rules as profiles but need no description.
+`version` and `profiles` aren't required to read them.
+
 ## Precedence
 
 Consumers resolve model selection in a single deterministic order. For a
@@ -94,6 +112,11 @@ const { available } = selectProfileCandidates(
 );
 // walk `available` in order; first hit wins
 ```
+
+For an extension's own ladder, `loadExtensionModels(getAgentDir(), "pi-tab-name")`
+returns `{ candidates, error? }`. It never throws: a missing file, section or
+entry returns no candidates, and invalid content also returns `error`, so the
+caller can use its built-in default.
 
 ## Virtual Models (Pi 1.0+)
 

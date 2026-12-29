@@ -74,27 +74,31 @@ function parseProfile(profileName: string, value: unknown): ModelProfile {
 
   return {
     description: description.trim(),
-    candidates: parseProfileCandidates(profileName, value.candidates),
+    candidates: parseProfileCandidates(
+      `profile "${profileName}"`,
+      value.candidates,
+    ),
   };
 }
 
 function parseProfileCandidates(
-  profileName: string,
+  /** Names the entry in error messages, e.g. `profile "quick"`. */
+  owner: string,
   rawCandidates: unknown[],
 ): ModelProfileCandidate[] {
   const seenModels = new Set<string>();
   return rawCandidates.map((rawCandidate, index): ModelProfileCandidate => {
     if (!isRecord(rawCandidate))
-      fail(`profile "${profileName}" candidate ${index + 1} must be an object`);
+      fail(`${owner} candidate ${index + 1} must be an object`);
     const model = rawCandidate.model;
     if (typeof model !== "string" || !model.trim() || !model.includes("/")) {
       fail(
-        `profile "${profileName}" candidate ${index + 1} must use a canonical provider/model reference`,
+        `${owner} candidate ${index + 1} must use a canonical provider/model reference`,
       );
     }
     const normalizedModel = model.trim();
     if (seenModels.has(normalizedModel))
-      fail(`profile "${profileName}" repeats model "${normalizedModel}"`);
+      fail(`${owner} repeats model "${normalizedModel}"`);
     seenModels.add(normalizedModel);
 
     const thinkingLevel = rawCandidate.thinkingLevel;
@@ -103,7 +107,7 @@ function parseProfileCandidates(
       !THINKING_LEVELS.has(thinkingLevel as ModelThinkingLevel)
     ) {
       fail(
-        `profile "${profileName}" candidate ${index + 1} has unsupported thinking level "${thinkingLevel}"`,
+        `${owner} candidate ${index + 1} has unsupported thinking level "${thinkingLevel}"`,
       );
     }
     return {
@@ -218,4 +222,67 @@ export function selectProfileCandidates(
     (isAvailable(candidate.model) ? available : unavailable).push(candidate);
   }
   return { available, unavailable };
+}
+
+export interface ExtensionModels {
+  /** Ordered candidates; empty when the extension has no entry. */
+  candidates: ModelProfileCandidate[];
+  /** Why the file or entry was ignored, for status output. */
+  error?: string;
+}
+
+/**
+ * Read one extension's model ladder from the `extensions` section of
+ * profiles.yaml:
+ *
+ * ```yaml
+ * extensions:
+ *   pi-tab-name:
+ *     candidates:
+ *       - model: google/gemini-flash-lite-latest
+ * ```
+ *
+ * Unlike `profiles`, these entries are not compute choices, so subagent and
+ * `/model` listings never show them. Never throws: a missing file, section, or
+ * entry yields no candidates, and invalid content yields none plus `error`, so
+ * callers fall back to their built-in defaults.
+ */
+export function loadExtensionModels(
+  agentDir: string,
+  extension: string,
+): ExtensionModels {
+  const filePath = join(agentDir, "profiles.yaml");
+  let content: string;
+  try {
+    content = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return { candidates: [] };
+  }
+  try {
+    return { candidates: parseExtensionModels(parseYaml(content), extension) };
+  } catch (error) {
+    return {
+      candidates: [],
+      error: `Ignoring ${filePath}: ${error instanceof Error ? error.message : error}`,
+    };
+  }
+}
+
+/** The `extensions.<extension>.candidates` ladder of parsed YAML. */
+export function parseExtensionModels(
+  value: unknown,
+  extension: string,
+): ModelProfileCandidate[] {
+  if (!isRecord(value)) fail("root must be an object");
+  const section = value.extensions;
+  if (section === undefined) return [];
+  if (!isRecord(section)) fail('"extensions" must be an object');
+  const entry = section[extension];
+  if (entry === undefined) return [];
+  const owner = `extensions entry "${extension}"`;
+  if (!isRecord(entry)) fail(`${owner} must be an object`);
+  if (!Array.isArray(entry.candidates) || entry.candidates.length === 0) {
+    fail(`${owner} must have at least one candidate`);
+  }
+  return parseProfileCandidates(owner, entry.candidates);
 }
