@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+- Add `PI_WELCOME_SCREEN_EXPANDED=1` to always show every list instead of collapsed headings.
 - Hide Pi's fullscreen `Model scope:` row beneath the header while the welcome screen is mounted, restoring it if the header is removed. Ctrl+P still cycles models.
 - Swap in the welcome view on the first frame after Pi fills its resource panel, instead of briefly showing the native list until the next 50 ms poll.
-- Collapse the welcome resources to stacked headings with counts (`[Skills] ✗ 36`) beside the brand. Clicking a heading in fullscreen opens its list beside the heading, or directly beneath it when that is shorter, in columns sized to the longest name, and Ctrl+O shows every list. Flagged packages stay visible in yellow or red below the headings. Pi versions that never send the expand state keep the full view.
+- Collapse the welcome resources to one centered summary line beneath the Pi logo, like `Context ✗ 2  ●  Skills ✗ 36  ●  Extensions ✗ 24`, wrapping into balanced rows with aligned separators when narrow. Clicking an item in fullscreen opens its list below the summary, centered, in columns sized to the longest name; the open count switches to the accent color, and Ctrl+O shows every list. Flagged packages appear as glyph counts on the Extensions item: red `!!N` for blocked, yellow `!N` for outdated or flagged. Pi versions that never send the expand state keep the full view.
+- Start package health checks after the first frame, so their synchronous file reads (about 10 ms for a dozen packages) never delay the welcome screen.
 - Omit empty resource sections instead of showing a `[Prompts]` heading over `(none)`.
 - Fix resource capture on Pi 1.0, whose resource sections became `ExpandableText` components without the `getCollapsedText`/`getExpandedText` methods the panel reader relied on; the extension now reads both the Pi 0.84 method API and the Pi 1.0 build-thunk shape, so the custom welcome layout engages instead of silently leaving the native resource listing.
 - Respect Pi's `quietStartup` setting: `true` leaves the header to Pi entirely, and `"header"` renders the centered brand block without resource sections, matching what Pi's own startup hides.

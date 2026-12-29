@@ -564,38 +564,68 @@ describe("welcome resource formatting", () => {
     }
   });
 
-  test("collapses sections to stacked headings with counts", () => {
+  test("centers a one-line summary under the brand and wraps it when narrow", () => {
     const resources = {
       context: ["AGENTS.md"],
       skills: ["artifactor", "grilling"],
       prompts: [],
       extensions: Array.from({ length: 12 }, (_, i) => `extension-${i + 1}`),
     };
+    const summary = "Context ✗ 1  ●  Skills ✗ 2  ●  Extensions ✗ 12";
 
-    const lines = renderCenteredWelcome(
-      resources,
+    for (const width of [88, 160]) {
+      const lines = renderCenteredWelcome(
+        resources,
+        plainTheme as never,
+        width,
+        undefined,
+        undefined,
+        { expanded: false },
+      ).map(stripAnsi);
+      expect(lines.some((line) => line.includes("•"))).toBe(false);
+      expect(lines.some((line) => line.includes("Prompts"))).toBe(false);
+      expect(lines.some((line) => line.includes("["))).toBe(false);
+
+      const row = lines.findIndex((line) => line.includes(summary));
+      const start = lines[row]?.indexOf(summary) ?? -1;
+      // The summary and the logo share one center line.
+      const logo = lines.find((line) => line.includes("▀")) ?? "";
+      const logoCenter = logo.indexOf("▀") + 2;
+      expect(
+        Math.abs(logoCenter - (start + summary.length / 2)),
+      ).toBeLessThanOrEqual(1.5);
+      expect(lines.findIndex((line) => line.includes("▀"))).toBeLessThan(row);
+
+      expect(findSectionToggles(lines)).toEqual([
+        { section: "Context", row, start, end: start + 11 },
+        { section: "Skills", row, start: start + 16, end: start + 26 },
+        { section: "Extensions", row, start: start + 31, end: start + 46 },
+      ]);
+    }
+
+    // Too narrow for one line: balanced rows (2×2, never 3+1) whose
+    // separators share one column, centered as a block.
+    const narrow = renderCenteredWelcome(
+      { ...resources, prompts: ["/implement"] },
       plainTheme as never,
-      88,
+      60,
       undefined,
       undefined,
       { expanded: false },
-    );
-    expect(lines.some((line) => line.includes("•"))).toBe(false);
-    expect(lines.some((line) => line.includes("[Prompts]"))).toBe(false);
-    const row = lines.findIndex((line) => line.includes("[Context] ✗ 1"));
-    expect(lines.slice(row, row + 3)).toEqual([
-      "  [Context] ✗ 1",
-      "  [Skills] ✗ 2",
-      "  [Extensions] ✗ 12",
+    ).map(stripAnsi);
+    const first = narrow.findIndex((line) => line.includes("Context ✗ 1"));
+    expect(narrow.slice(first, first + 2).map((line) => line.trim())).toEqual([
+      "Context ✗ 1  ●  Skills ✗ 2",
+      "Prompts ✗ 1  ●  Extensions ✗ 12",
     ]);
-    expect(findSectionToggles(lines)).toEqual([
-      { section: "Context", row, start: 2, end: 15 },
-      { section: "Skills", row: row + 1, start: 2, end: 14 },
-      { section: "Extensions", row: row + 2, start: 2, end: 19 },
+    expect(narrow[first]?.indexOf("●")).toBe(narrow[first + 1]?.indexOf("●"));
+    expect(narrow.every((line) => line.length <= 60)).toBe(true);
+    expect(findSectionToggles(narrow).map(({ row }) => row - first)).toEqual([
+      0, 0, 1, 1,
     ]);
   });
 
-  test("opens a short list beside its heading", () => {
+  test("opens a list below the summary", () => {
     const resources = {
       context: ["~/AGENTS.md", "AGENTS.md"],
       skills: ["artifactor"],
@@ -605,56 +635,55 @@ describe("welcome resource formatting", () => {
     const lines = renderCenteredWelcome(
       resources,
       plainTheme as never,
-      60,
+      100,
       undefined,
       undefined,
       { expanded: false, open: "Context" },
-    );
-    const row = lines.findIndex((line) => line.includes("[Context]"));
+    ).map((line) => line.trim());
+    const row = lines.findIndex((line) => line.startsWith("Context ✗ 2"));
 
-    expect(lines.slice(row, row + 4)).toEqual([
-      "  [Context] ✗ 2       • ~/AGENTS.md",
-      "  [Skills] ✗ 1        • AGENTS.md",
-      "  [Prompts] ✗ 1",
-      "  [Extensions] ✗ 1",
+    expect(lines.slice(row, row + 5)).toEqual([
+      "Context ✗ 2  ●  Skills ✗ 1  ●  Prompts ✗ 1  ●  Extensions ✗ 1",
+      "",
+      "• ~/AGENTS.md",
+      "• AGENTS.md",
+      "",
     ]);
-    // The list sits inside the row, so the heading stays clickable.
-    expect(findSectionToggles(lines)[0]).toEqual({
-      section: "Context",
-      row,
-      start: 2,
-      end: 15,
-    });
   });
 
-  test("opens a list directly beneath its heading when beside is taller", () => {
+  test("marks summary items as clickable and lights the open count", () => {
     const resources = {
       context: ["AGENTS.md"],
-      skills: Array.from({ length: 30 }, (_, i) => `skill-${i + 1}`),
-      prompts: ["/implement"],
+      skills: ["artifactor"],
+      prompts: [],
       extensions: ["local-tool"],
     };
-    const lines = renderCenteredWelcome(
+    const colors: string[] = [];
+    const recordingTheme = {
+      ...plainTheme,
+      fg: (color: string, text: string) => {
+        if (/^(Context|Skills|Extensions|✗|  ●)/.test(text))
+          colors.push(`${color}:${text}`);
+        return text;
+      },
+    };
+    renderCenteredWelcome(
       resources,
-      plainTheme as never,
+      recordingTheme as never,
       80,
       undefined,
       undefined,
       { expanded: false, open: "Skills" },
     );
-    const skillsRow = lines.findIndex((line) => line.includes("[Skills]"));
-    const skillRows = bulletRows(lines);
 
-    // Beside the headings: two columns of 15 (16 rows). Beneath: three of
-    // ten (15 rows, counting the headings and their gap).
-    expect(skillRows).toHaveLength(10);
-    expect(skillRows[0]?.match(/•/g)).toHaveLength(3);
-    expect(lines[skillsRow + 1]).toBe(skillRows[0]);
-    expect(skillRows[0]?.indexOf("•")).toBe(4);
-    expect(lines.slice(skillsRow + 11, skillsRow + 14)).toEqual([
-      "",
-      "  [Prompts] ✗ 1",
-      "  [Extensions] ✗ 1",
+    expect(colors.slice(0, 7)).toEqual([
+      "mdLink:Context",
+      "dim:✗ 1",
+      "mdLink:Skills",
+      "accent:✗ 1",
+      "mdLink:Extensions",
+      "dim:✗ 1",
+      "dim:  ●  ",
     ]);
   });
 
@@ -692,11 +721,11 @@ describe("welcome resource formatting", () => {
     expect(render(70).join("\n")).not.toContain("…");
   });
 
-  test("keeps the brand column fixed in the three-column grid", () => {
+  test("opens a list without moving the brand or summary", () => {
     const resources = {
       context: ["AGENTS.md"],
       skills: Array.from({ length: 30 }, (_, i) => `skill-${i + 1}`),
-      prompts: [],
+      prompts: ["/implement"],
       extensions: ["local-tool"],
     };
     const render = (open?: "Skills") =>
@@ -710,15 +739,19 @@ describe("welcome resource formatting", () => {
       ).map(stripAnsi);
     const closed = render();
     const opened = render("Skills");
+    const row = (lines: string[], text: string) =>
+      lines.findIndex((line) => line.includes(text));
 
-    const logoRow = (lines: string[]) =>
-      lines.findIndex((line) => line.includes("▀"));
-    expect(logoRow(opened)).toBe(logoRow(closed));
-    const headingColumn = opened[0]?.indexOf("[Context]") ?? -1;
-    expect(headingColumn).toBeGreaterThan(40);
-    expect(
-      bulletRows(opened).every((line) => line.indexOf("•") > headingColumn),
-    ).toBe(true);
+    expect(row(opened, "▀")).toBe(row(closed, "▀"));
+    const summaryRow = row(closed, "Context ✗ 1");
+    expect(opened[summaryRow]).toBe(closed[summaryRow]);
+    expect(row(opened, "• skill-1 ")).toBe(summaryRow + 2);
+
+    // The list centers on the same 124-column block as the summary.
+    const skillRows = bulletRows(opened);
+    const left = Math.min(...skillRows.map((line) => line.indexOf("•")));
+    const right = Math.max(...skillRows.map((line) => line.length));
+    expect(Math.abs(left - 18 - (160 - 18 - right))).toBeLessThanOrEqual(1);
     expect(opened.every((line) => line.length <= 160)).toBe(true);
   });
 
@@ -754,7 +787,7 @@ describe("welcome resource formatting", () => {
     );
   });
 
-  test("keeps flagged packages visible below collapsed headings", () => {
+  test("notes flagged packages on the Extensions summary", () => {
     const resources = {
       context: [],
       skills: [],
@@ -762,53 +795,66 @@ describe("welcome resource formatting", () => {
       extensions: ["@scope/fine", "@scope/old", "@scope/broken"],
       packageExtensions: ["@scope/fine", "@scope/old", "@scope/broken"],
     };
-    const health = new Map([
-      ["@scope/fine", { severity: "ok" as const }],
-      [
-        "@scope/old",
-        { severity: "behind" as const, installed: "1.0.0", latest: "1.2.0" },
-      ],
-      [
-        "@scope/broken",
-        { severity: "blocked" as const, installed: "1.0.0", latest: "2.0.0" },
-      ],
-    ]);
+    const old = {
+      severity: "behind" as const,
+      installed: "1.0.0",
+      latest: "1.2.0",
+    };
+    const broken = {
+      severity: "blocked" as const,
+      installed: "1.0.0",
+      latest: "2.0.0",
+    };
     const colors: string[] = [];
     const recordingTheme = {
       ...plainTheme,
       fg: (color: string, text: string) => {
-        if (text.includes("@scope/")) colors.push(`${color}:${text}`);
+        if (text.startsWith("!") || text.includes("@scope/"))
+          colors.push(`${color}:${text}`);
         return text;
       },
     };
+    const render = (
+      health: Map<string, ExtensionHealth>,
+      open?: "Extensions",
+    ) =>
+      renderCenteredWelcome(
+        resources,
+        recordingTheme as never,
+        88,
+        undefined,
+        health,
+        open ? { expanded: false, open } : { expanded: false },
+      ).join("\n");
 
-    const collapsed = renderCenteredWelcome(
-      resources,
-      recordingTheme as never,
-      88,
-      undefined,
-      health,
-      { expanded: false },
-    ).join("\n");
-    expect(collapsed).toContain("[Extensions] ✗ 3");
-    expect(collapsed).not.toContain("@scope/fine");
-    expect(colors).toEqual([
-      "warning:@scope/old ↻ 1.0.0→1.2.0",
-      "error:@scope/broken ↻ 1.0.0→2.0.0",
+    // Yellow `!` counts outdated packages; red `!!` counts blocked ones.
+    expect(render(new Map([["@scope/old", old]]))).toContain(
+      "Extensions ✗ 3 !1",
+    );
+    expect(colors).toEqual(["warning:!1"]);
+    colors.length = 0;
+    const both = new Map<string, ExtensionHealth>([
+      ["@scope/old", old],
+      ["@scope/broken", broken],
     ]);
+    const collapsed = render(both);
+    expect(collapsed).toContain("Extensions ✗ 3 !!1 !1");
+    expect(collapsed).not.toContain("@scope/");
+    expect(colors).toEqual(["error:!!1", "warning:!1"]);
+    // The glyphs belong to the clickable Extensions item.
+    const toggle = findSectionToggles(collapsed.split("\n")).find(
+      ({ section }) => section === "Extensions",
+    );
+    expect((toggle?.end ?? 0) - (toggle?.start ?? 0)).toBe(
+      "Extensions ✗ 3 !!1 !1".length,
+    );
 
-    const opened = renderCenteredWelcome(
-      resources,
-      plainTheme as never,
-      88,
-      undefined,
-      health,
-      { expanded: false, open: "Extensions" },
-    );
-    // The open panel lists each package once, flagged rows included.
-    expect(opened.filter((line) => line.includes("@scope/old"))).toHaveLength(
-      1,
-    );
+    // Opening Extensions names them, each once, in its own color.
+    colors.length = 0;
+    const opened = render(both, "Extensions");
+    expect(opened.split("@scope/old")).toHaveLength(2);
+    expect(colors).toContain("warning:@scope/old ↻ 1.0.0→1.2.0");
+    expect(colors).toContain("error:@scope/broken ↻ 1.0.0→2.0.0");
   });
 
   test("columns local extensions and lists vendored packages separately", () => {
@@ -1307,22 +1353,60 @@ describe("welcome resource-panel bridge", () => {
     ]);
   });
 
-  test("swaps in the welcome view on the first frame after Pi fills the panel", () => {
+  test("swaps in the welcome view on the first frame after Pi fills the panel", async () => {
     const panel = makeContainer();
+    const modelScope = {
+      invalidate() {},
+      render: () => [" Model scope: gpt-a (Ctrl+P to cycle)"],
+    };
+    const headerContainer = makeContainer();
     const tui = {
       children: [
-        makeContainer([makeContainer(), panel, makeContainer()]),
+        makeContainer([headerContainer, panel, makeContainer()]),
         ...Array.from({ length: 6 }, emptyComponent),
       ],
       requestRender() {},
     };
     const header = installHeader()(tui, plainTheme) as any;
+    headerContainer.children.push(header, modelScope);
 
     // No timer has fired yet: the render itself captures the snapshot.
     panel.children.push(...makeKnownResourceChildren());
     expect(header.render(80).join("\n")).toContain("• AGENTS.md");
     expect(panel.children).toEqual([]);
+    // Pi is still drawing the header's own container during that render, so
+    // its rows must stay put until the frame ends.
+    expect(headerContainer.children).toEqual([header, modelScope]);
+    await Promise.resolve();
+    expect(headerContainer.children).toEqual([header]);
     header.dispose();
+  });
+
+  test("PI_WELCOME_SCREEN_EXPANDED keeps every list visible", async () => {
+    const original = process.env.PI_WELCOME_SCREEN_EXPANDED;
+    process.env.PI_WELCOME_SCREEN_EXPANDED = " On ";
+    try {
+      const panel = makeContainer(makeKnownResourceChildren());
+      const tui = {
+        children: [
+          makeContainer([makeContainer(), panel, makeContainer()]),
+          ...Array.from({ length: 6 }, emptyComponent),
+        ],
+        requestRender() {},
+      };
+      const header = installHeader()(tui, plainTheme) as any;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      // Pi sends its collapsed state on mount and on every Ctrl+O.
+      header.setExpanded(false);
+      const lines: string[] = header.render(80);
+      expect(lines.join("\n")).toContain("• AGENTS.md");
+      expect(lines.join("\n")).not.toContain("✗");
+      header.dispose();
+    } finally {
+      if (original === undefined) delete process.env.PI_WELCOME_SCREEN_EXPANDED;
+      else process.env.PI_WELCOME_SCREEN_EXPANDED = original;
+    }
   });
 
   test("follows Ctrl+O and opens one collapsed section per click", async () => {
@@ -1343,8 +1427,8 @@ describe("welcome resource-panel bridge", () => {
     header.setExpanded(false);
     const collapsed: string[] = header.render(80);
     expect(collapsed.join("\n")).not.toContain("• AGENTS.md");
-    const row = collapsed.findIndex((line) => line.includes("[Context] ✗"));
-    const x = collapsed[row]?.indexOf("[Context]") ?? -1;
+    const row = collapsed.findIndex((line) => line.includes("Context ✗"));
+    const x = collapsed[row]?.indexOf("Context ✗") ?? -1;
     const mouse = (type: string, at = x) =>
       header.handleMouse({ type, button: "left", x: at, y: row });
 

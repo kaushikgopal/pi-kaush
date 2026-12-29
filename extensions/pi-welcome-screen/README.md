@@ -17,8 +17,8 @@ Restart Pi or run `/reload`.
 - **Zero runtime dependencies** — installs as readable TypeScript without pulling additional packages into your Pi setup.
 - **Context files in load order** — shows exactly which instructions Pi loaded and the order in which they apply.
 - **Extensions grouped by source** — separates Pi-local extensions, installed packages, and linked source paths.
-- **Collapsed by default** — each section shows a heading with its count, like `[Skills] ✗ 36`. In fullscreen, click a heading to open its list beside it when there is room, or directly beneath it when there is not; click again to close it. Ctrl+O shows every list, as with Pi's own resource view. Flagged packages always stay visible in yellow or red.
-- **Responsive layout** — adapts from a stacked view to a wide brand over two resource columns, then a dedicated brand beside two resource columns, while reserving two side-padding columns at normal widths and degrading that padding only on tiny terminals.
+- **One-line summary** — beneath the Pi logo, one centered line counts each section, like `Context ✗ 2  ●  Skills ✗ 36  ●  Extensions ✗ 24`, wrapping into balanced rows with aligned separators on narrow terminals. In fullscreen, click an item to open its list below, centered and in as many columns as fit; the open count turns the theme accent, and clicking again closes it. Ctrl+O shows every list, as with Pi's own resource view. Flagged packages add glyph counts to Extensions: yellow `!N` for outdated or flagged packages and red `!!N` for blocked ones; open Extensions to see which.
+- **Responsive full view** — the Ctrl+O view adapts from a stacked view to a wide brand over two resource columns, then a dedicated brand beside two resource columns, while reserving two side-padding columns at normal widths and degrading that padding only on tiny terminals.
 - **Fail-safe behavior** — waits for a complete resource snapshot, preserves diagnostics and third-party startup rows, and leaves incomplete native data untouched. When the layout itself is unrecognized, the header says so instead of degrading silently.
 - **Extension health at a glance** — after load, checks installed package extensions against the npm registry and their store manifests: packages pinned behind the latest release (yellow), ranges that exclude the newer major (red), undeclared imports, and missing dependencies. A notification summarizes findings; offline and unreadable packages simply stay unannotated.
 
@@ -31,6 +31,17 @@ pi -e ~/path/to/pi-kaush/extensions/pi-welcome-screen/src/index.ts
 ```
 
 Use `--no-extensions` before `-e` to test it without your other configured extensions.
+
+## Configuration
+
+To always show every list instead of collapsed headings:
+
+```fish
+set -lx PI_WELCOME_SCREEN_EXPANDED 1
+pi
+```
+
+`1`, `true`, `yes`, and `on` enable it. The full view then ignores Ctrl+O and heading clicks. The value is read when the extension loads.
 
 ## Compatibility
 

@@ -34,13 +34,21 @@ const MIN_LIST_COLUMN_WIDTH = 22;
 // Narrowest cell an open list may truncate to when splitting a tall column.
 const MIN_TRUNCATED_CELL_WIDTH = 14;
 const LIST_COLUMN_GAP = 2;
-// Space between collapsed headings and an open list beside them.
-const OPEN_PANEL_GAP = 2;
+// Widest collapsed view: room for a several-column open list, still centered.
+const MAX_COLLAPSED_WIDTH = MAX_GRID_COLUMN_WIDTH * 2 + GRID_COLUMN_GAP;
 const RESOURCE_POLL_INTERVAL_MS = 50;
 const MAX_RESOURCE_RETRIES = 3;
 const LAYOUT_NOTICE =
   "pi-welcome-screen: unrecognized Pi layout — using native panel";
 const RESOURCE_PANEL_INDEX = 1;
+/** Set to a truthy value to always show every list instead of headings. */
+export const ALWAYS_EXPANDED_ENV = "PI_WELCOME_SCREEN_EXPANDED";
+
+export function alwaysExpandedFromEnv(): boolean {
+  return ["1", "true", "yes", "on"].includes(
+    process.env[ALWAYS_EXPANDED_ENV]?.trim().toLowerCase() ?? "",
+  );
+}
 
 // Pi 1.0 brand logo: fixed colors across themes, mirroring pi's own piLogoLines().
 const PI_BRAND_CORAL = rgbColor(228, 138, 122);
@@ -68,6 +76,8 @@ export interface WelcomeView {
 
 const EXPANDED_VIEW: WelcomeView = { expanded: true };
 const COLLAPSED_BADGE = "✗";
+// Heaviest single-column dot; "⬤" renders double-width in many terminals.
+const SUMMARY_SEPARATOR = "●";
 
 /** A clickable collapsed heading: zero-based row and [start, end) columns. */
 export interface SectionToggle {
@@ -1519,14 +1529,51 @@ function sectionItemCount(
   return bodies[title].length;
 }
 
+/**
+ * Flagged packages as glyph counts for the Extensions summary: red `!!N`
+ * for blocked packages, yellow `!N` for outdated or otherwise odd ones.
+ */
+function healthNote(
+  resources: WelcomeResources,
+  theme: Theme,
+  health?: ExtensionHealthMap,
+): string | undefined {
+  let errors = 0;
+  let warnings = 0;
+  for (const name of resources.packageExtensions ??
+    resources.vendoredExtensions ??
+    []) {
+    const severity = health?.get(name)?.severity;
+    if (severity === "blocked") errors += 1;
+    else if (severity === "behind" || severity === "odd") warnings += 1;
+  }
+  const parts = [
+    ...(errors > 0 ? [theme.fg("error", `!!${errors}`)] : []),
+    ...(warnings > 0 ? [theme.fg("warning", `!${warnings}`)] : []),
+  ];
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
 function collapsedHeading(
   title: WelcomeSection,
   resources: WelcomeResources,
   theme: Theme,
   view: WelcomeView,
+  health?: ExtensionHealthMap,
 ): string {
-  const badgeColor = view.open === title ? "accent" : "dim";
-  return `${theme.fg("mdHeading", `[${title}]`)} ${theme.fg(badgeColor, `${COLLAPSED_BADGE} ${sectionItemCount(title, resources)}`)}`;
+  // Link color marks headings as clickable; the open heading's count switches
+  // to the theme accent so the selection stands out.
+  const countColor = view.open === title ? "accent" : "dim";
+  const note =
+    title === "Extensions" ? healthNote(resources, theme, health) : undefined;
+  return [
+    theme.fg("mdLink", title),
+    theme.fg(
+      countColor,
+      `${COLLAPSED_BADGE} ${sectionItemCount(title, resources)}`,
+    ),
+    ...(note ? [note] : []),
+  ].join(" ");
 }
 
 /** An open section's list without its heading, which the caller draws. */
@@ -1551,99 +1598,112 @@ function renderOpenSection(
   return section.slice(1);
 }
 
+/** Centers a block by its widest line, keeping its lines left-aligned. */
+function centerBlock(lines: string[], width: number): string[] {
+  const blockWidth = Math.max(0, ...lines.map((line) => visibleWidth(line)));
+  const pad = " ".repeat(Math.max(0, Math.floor((width - blockWidth) / 2)));
+  return lines.map((line) => (line ? pad + line : line));
+}
+
+/** Drops the list indent that only made sense beneath a left-aligned heading. */
+function outdent(lines: string[]): string[] {
+  return lines.map((line) => (line.startsWith("  ") ? line.slice(2) : line));
+}
+
 /**
- * Collapsed headings in one column. An open section's list sits beside its
- * heading when that is no taller than placing it directly beneath; flagged
- * packages follow at the base.
+ * Lays summary items out in the fewest balanced rows that fit: four items
+ * wrap as 2×2, never 3+1. Every row shares the column widths, so separators
+ * line up when the summary wraps, and the grid centers as one block.
  */
-function renderCollapsedResources(
+function layoutSummary(
+  items: string[],
+  separator: string,
+  width: number,
+): string[] {
+  const separatorWidth = visibleWidth(separator);
+  const itemWidths = items.map((item) => visibleWidth(item));
+  for (let rowCount = 1; rowCount <= items.length; rowCount += 1) {
+    const columns = Math.ceil(items.length / rowCount);
+    const columnWidths = Array.from({ length: columns }, (_, column) =>
+      Math.max(...itemWidths.filter((_, index) => index % columns === column)),
+    );
+    const rowWidth =
+      columnWidths.reduce((sum, columnWidth) => sum + columnWidth, 0) +
+      separatorWidth * (columns - 1);
+    if (rowWidth > width && columns > 1) continue;
+
+    const rows: string[] = [];
+    for (let start = 0; start < items.length; start += columns) {
+      const row = items.slice(start, start + columns);
+      rows.push(
+        row
+          .map((item, column) =>
+            column < row.length - 1
+              ? padToWidth(item, columnWidths[column] ?? 0)
+              : item,
+          )
+          .join(separator),
+      );
+    }
+    return centerBlock(rows, width);
+  }
+  return centerBlock(items, width);
+}
+
+/**
+ * The collapsed view: brand on top, one centered summary line beneath it,
+ * and an open section's list below that. Package problems ride on the
+ * Extensions summary, so they stay visible without an extra row.
+ */
+function renderCollapsedWelcome(
   resources: WelcomeResources,
   theme: Theme,
   width: number,
   view: WelcomeView,
   health?: ExtensionHealthMap,
 ): string[] {
-  const headings = WELCOME_SECTIONS.filter(
+  const sections = WELCOME_SECTIONS.filter(
     (title) => sectionItemCount(title, resources) > 0,
-  ).map((title) => ({
-    title,
-    line: collapsedHeading(title, resources, theme, view),
-  }));
-  const headingLines = headings.map(({ line }) => line);
-  const openIndex = headings.findIndex(({ title }) => title === view.open);
-  let lines = headingLines;
+  );
+  let lines = layoutSummary(
+    sections.map((title) =>
+      collapsedHeading(title, resources, theme, view, health),
+    ),
+    theme.fg("dim", `  ${SUMMARY_SEPARATOR}  `),
+    width,
+  );
 
-  if (view.open && openIndex !== -1) {
-    const below = renderOpenSection(view.open, resources, theme, width, health);
-    const belowHeight =
-      headings.length +
-      below.length +
-      (openIndex < headings.length - 1 ? 1 : 0);
-    const headingWidth = Math.max(
-      ...headingLines.map((line) => visibleWidth(line)),
+  if (view.open && sections.includes(view.open)) {
+    const panel = centerBlock(
+      outdent(renderOpenSection(view.open, resources, theme, width, health)),
+      width,
     );
-    const sideWidth = width - headingWidth - OPEN_PANEL_GAP;
-    const side =
-      sideWidth >= MIN_LIST_COLUMN_WIDTH
-        ? renderOpenSection(view.open, resources, theme, sideWidth, health)
-        : undefined;
-
-    // Beside the heading wins ties, which keeps the other headings in place,
-    // but never at the cost of clipping more labels than the wider panel.
-    const clipped = (panel: string[]) => panel.join("").split("…").length - 1;
-    if (
-      side &&
-      Math.max(headings.length, openIndex + side.length) <= belowHeight &&
-      clipped(side) <= clipped(below)
-    ) {
-      const rowCount = Math.max(headings.length, openIndex + side.length);
-      lines = Array.from({ length: rowCount }, (_, row) => {
-        const panelLine = side[row - openIndex];
-        const heading = headingLines[row] ?? "";
-        return panelLine === undefined
-          ? heading
-          : padToWidth(heading, headingWidth) +
-              " ".repeat(OPEN_PANEL_GAP) +
-              panelLine;
-      });
-    } else {
-      const rest = headingLines.slice(openIndex + 1);
-      lines = [
-        ...headingLines.slice(0, openIndex + 1),
-        ...below,
-        ...(rest.length > 0 ? ["", ...rest] : []),
-      ];
-    }
+    lines = [...lines, "", ...panel];
   }
 
-  // The open Extensions panel already colors its own flagged packages.
-  if (view.open !== "Extensions") {
-    const flagged = (
-      resources.packageExtensions ??
-      resources.vendoredExtensions ??
-      []
-    ).filter((name) => {
-      const severity = health?.get(name)?.severity;
-      return severity !== undefined && severity !== "ok";
-    });
-    if (flagged.length > 0) {
-      lines = [...lines, ""];
-      appendHealthRows(lines, flagged, theme, width, health);
-    }
-  }
-  return lines;
+  return ["", ...renderBrandColumn(theme, width), "", ...lines, ""];
 }
 
-/** Locates collapsed headings in rendered lines so clicks can toggle them. */
+// One matcher per section, built once. The health glyphs belong to the
+// Extensions item, so they click too.
+const SECTION_TOGGLE_PATTERNS = WELCOME_SECTIONS.map(
+  (section) =>
+    [
+      section,
+      new RegExp(
+        `(?<![\\w-])${section} ${COLLAPSED_BADGE} \\d+(?: !{1,2}\\d+)*`,
+      ),
+    ] as const,
+);
+
+/** Locates collapsed summary items in rendered lines so clicks can toggle them. */
 export function findSectionToggles(lines: readonly string[]): SectionToggle[] {
   const toggles: SectionToggle[] = [];
   lines.forEach((line, row) => {
     if (!line.includes(COLLAPSED_BADGE)) return;
     const plain = stripAnsi(line);
-    for (const section of WELCOME_SECTIONS) {
-      const match = new RegExp(`\\[${section}\\] ${COLLAPSED_BADGE} \\d+`).exec(
-        plain,
-      );
+    for (const [section, pattern] of SECTION_TOGGLE_PATTERNS) {
+      const match = pattern.exec(plain);
       if (match)
         toggles.push({
           section,
@@ -1713,42 +1773,7 @@ function renderGridWelcome(
   columnWidth: number,
   columnCount: 2 | 3,
   health?: ExtensionHealthMap,
-  view: WelcomeView = EXPANDED_VIEW,
 ): string[] {
-  if (!view.expanded) {
-    const layoutWidth =
-      columnWidth * columnCount + GRID_COLUMN_GAP * (columnCount - 1);
-    if (columnCount === 2)
-      return [
-        "",
-        ...renderBrandColumn(theme, layoutWidth),
-        "",
-        ...renderCollapsedResources(
-          resources,
-          theme,
-          layoutWidth,
-          view,
-          health,
-        ),
-      ];
-    // The brand keeps its own column and stays top-aligned, so opening a
-    // section never moves the logo.
-    const brand = renderBrandColumn(theme, columnWidth);
-    const resourceWidth = layoutWidth - columnWidth - GRID_COLUMN_GAP;
-    const area = renderCollapsedResources(
-      resources,
-      theme,
-      resourceWidth,
-      view,
-      health,
-    );
-    return Array.from(
-      { length: Math.max(brand.length, area.length) },
-      (_, row) =>
-        `${padToWidth(brand[row] ?? "", columnWidth)}${" ".repeat(GRID_COLUMN_GAP)}${area[row] ?? ""}`.trimEnd(),
-    );
-  }
-
   const sharedColumnCount = getSharedMultiColumnCount(resources, columnWidth);
   const topAlignedColumns = GRID_COLUMNS[columnCount].map((items) =>
     items
@@ -1805,7 +1830,6 @@ function renderStackedWelcome(
   columnWidth: number,
   notice?: string,
   health?: ExtensionHealthMap,
-  view: WelcomeView = EXPANDED_VIEW,
 ): string[] {
   const lines = ["", ...renderBrandColumn(theme, columnWidth)];
   if (notice) {
@@ -1817,15 +1841,7 @@ function renderStackedWelcome(
   if (resources)
     lines.push(
       "",
-      ...(view.expanded
-        ? renderResourceColumn(resources, theme, columnWidth, health)
-        : renderCollapsedResources(
-            resources,
-            theme,
-            columnWidth,
-            view,
-            health,
-          )),
+      ...renderResourceColumn(resources, theme, columnWidth, health),
     );
   lines.push("");
   return lines;
@@ -1856,6 +1872,21 @@ export function renderCenteredWelcome(
     Math.max(0, Math.floor((width - 1) / 2)),
   );
   const contentWidth = width - sidePadding * 2;
+  if (resources && !view.expanded) {
+    const collapsedWidth = Math.min(MAX_COLLAPSED_WIDTH, contentWidth);
+    const collapsedPadding = " ".repeat(
+      sidePadding + Math.floor((contentWidth - collapsedWidth) / 2),
+    );
+    return renderCollapsedWelcome(
+      resources,
+      theme,
+      collapsedWidth,
+      view,
+      health,
+    ).map((line) =>
+      line ? collapsedPadding + truncateToWidth(line, collapsedWidth, "") : "",
+    );
+  }
   const columnCount = resources ? getGridColumnCount(contentWidth) : 1;
   const columnWidth =
     columnCount === 1
@@ -1873,22 +1904,8 @@ export function renderCenteredWelcome(
   );
   const lines =
     columnCount !== 1 && resources
-      ? renderGridWelcome(
-          resources,
-          theme,
-          columnWidth,
-          columnCount,
-          health,
-          view,
-        )
-      : renderStackedWelcome(
-          resources,
-          theme,
-          layoutWidth,
-          notice,
-          health,
-          view,
-        );
+      ? renderGridWelcome(resources, theme, columnWidth, columnCount, health)
+      : renderStackedWelcome(resources, theme, layoutWidth, notice, health);
 
   return lines.map((line) =>
     line ? leftPadding + truncateToWidth(line, layoutWidth, "") : "",
@@ -1925,6 +1942,7 @@ class WelcomeHeader implements Component {
     forceInitialRender: boolean,
     notify: (message: string, type?: "info" | "warning" | "error") => void,
     quiet = false,
+    private readonly alwaysExpanded = false,
   ) {
     this.notify = notify;
     if (quiet) return;
@@ -2012,7 +2030,14 @@ class WelcomeHeader implements Component {
       panel,
       removeKnownResourceChildren(panel, snapshot.knownChildren),
     );
-    this.hideModelScopeNotice();
+    // That row shares a container with this header, which Pi may be drawing
+    // right now: removing a sibling mid-draw makes Pi read a missing row.
+    // The resource panel is drawn after the header, so removing its rows is safe.
+    queueMicrotask(() => {
+      if (this.disposed) return;
+      this.hideModelScopeNotice();
+      this.tui.requestRender(true);
+    });
     this.resources = candidateResources;
     if (candidateResources) this.startHealthCheck(candidateResources);
     this.notice = undefined;
@@ -2051,20 +2076,27 @@ class WelcomeHeader implements Component {
     );
     if (names.length === 0) return;
     this.healthCheckStarted = true;
-    this.healthController = new AbortController();
-    void collectExtensionHealth(
-      names,
-      createHealthEnvironment(getAgentDir()),
-      this.healthController.signal,
-    )
-      .then((health) => {
-        if (this.disposed) return;
-        this.health = health;
-        this.clearRenderCache();
-        this.tui.requestRender();
-        this.announceHealth(health);
-      })
-      .catch(() => undefined);
+    const controller = new AbortController();
+    this.healthController = controller;
+    // The checks read package files synchronously (~10 ms for a dozen
+    // packages). Capture can run inside Pi's first frame, so start them after
+    // that frame has painted rather than delaying it.
+    setTimeout(() => {
+      if (controller.signal.aborted) return;
+      void collectExtensionHealth(
+        names,
+        createHealthEnvironment(getAgentDir()),
+        controller.signal,
+      )
+        .then((health) => {
+          if (this.disposed) return;
+          this.health = health;
+          this.clearRenderCache();
+          this.tui.requestRender();
+          this.announceHealth(health);
+        })
+        .catch(() => undefined);
+    }, 0);
   }
 
   private announceHealth(health: ExtensionHealthMap): void {
@@ -2086,6 +2118,7 @@ class WelcomeHeader implements Component {
 
   /** Pi's Ctrl+O (`app.tools.expand`) toggle, shared with tool output. */
   setExpanded(expanded: boolean): void {
+    if (this.alwaysExpanded) return;
     if (this.view.expanded === expanded && !this.view.open) return;
     this.view = { expanded };
     this.clearRenderCache();
@@ -2155,6 +2188,8 @@ class WelcomeHeader implements Component {
 }
 
 export default function (pi: ExtensionAPI) {
+  // Read once at load, like the other pi-kaush environment switches.
+  const alwaysExpanded = alwaysExpandedFromEnv();
   pi.on("session_start", (event, ctx) => {
     if (ctx.mode !== "tui") return;
 
@@ -2174,6 +2209,7 @@ export default function (pi: ExtensionAPI) {
           event.reason === "startup",
           notify,
           quietStartup === "header",
+          alwaysExpanded,
         ),
     );
   });
