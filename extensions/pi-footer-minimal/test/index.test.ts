@@ -244,7 +244,7 @@ describe("edge padding", () => {
 });
 
 describe("narrow footer degradation", () => {
-  test("shortens the path, then drops cost and the branch as space runs out", () => {
+  test("shortens the path, then drops cost, session and branch as space runs out", () => {
     const footer = createHarness().start();
     const full =
       "/workspace/very/long/project (branch) • session $1.23 • 44.6%/262k";
@@ -257,8 +257,10 @@ describe("narrow footer degradation", () => {
     expect(render(widthFor(flat, right))).toBe(`${flat}  ${right}`);
     expect(render(widthFor(noCost, right))).toBe(`${noCost}  ${right}`);
 
-    const noBranch = render(widthFor(noCost, right) - 1);
-    expect(noBranch).toMatch(/^project • session 44\.6%\/262k +model$/);
+    expect(render(widthFor(noCost, right) - 1)).toMatch(
+      /^project \(branch\) 44\.6%\/262k +model$/,
+    );
+    expect(render(40)).not.toContain("session");
   });
 
   test("uses two spaces per dot at regular widths and one in compact mode", () => {
@@ -549,6 +551,39 @@ describe("below-footer status rows", () => {
 });
 
 describe("priority statuses", () => {
+  test("shortens Neuralyzer from full to state to icon while keeping its click target", () => {
+    const statuses = new Map([
+      ["priority:neuralyzer", "🔒 Neuralyzer: On · Locked"],
+    ]);
+    const harness = createHarness({ statuses });
+    const footer = harness.start();
+    expect(plain(mainLine(footer, 80))).toContain("🔒 Neuralyzer: On · Locked");
+    expect(plain(mainLine(footer, 28))).toContain("🔒 On · Locked");
+    const line = plain(mainLine(footer, 16));
+    expect(line).toContain("🔒• model");
+    const x = visibleWidth(line.slice(0, line.indexOf("🔒")));
+    expect(
+      footer.handleMouse({
+        type: "click",
+        button: "left",
+        x,
+        y: 0,
+        screenX: x,
+        screenY: 0,
+        width: 16,
+        height: 1,
+        shift: false,
+        alt: false,
+        ctrl: false,
+      }),
+    ).toEqual({ handled: true });
+    expect(harness.events).toEqual([
+      { name: "status:activate", data: { key: "priority:neuralyzer" } },
+    ]);
+    for (let width = 1; width <= 80; width++)
+      expect(visibleWidth(mainLine(footer, width))).toBeLessThanOrEqual(width);
+  });
+
   test("promotes sorted statuses ahead of the agent, independently of stats", () => {
     const statuses = new Map([
       ["priority:z", "zulu"],

@@ -369,7 +369,8 @@ function layoutMainLine(
   const leftFull = cwdSection + branch + session + costPart + contextPart;
   const leftFlat = folder + branch + session + costPart + contextPart;
   const leftFlatNoCost = folder + branch + session + contextPart;
-  const leftNoBranch = folder + session + contextPart;
+  const leftNoSession = folder + branch + contextPart;
+  const leftNoBranch = folder + contextPart;
 
   const separator = compact ? "• " : " • ";
   const separatorWidth = visibleWidth(separator);
@@ -402,13 +403,25 @@ function layoutMainLine(
   let priorityPrefix = "";
   let remaining = contentWidth - visibleWidth(leanCore);
   for (const [key, text] of model.priorityStatuses) {
-    const label = sanitize(text);
+    const full = sanitize(text);
+    const variants = [full];
+    if (key === "priority:neuralyzer") {
+      const compact = full.replace(/Neuralyzer:\s*/i, "");
+      if (compact !== full) {
+        variants.push(compact);
+        const icon = compact.match(/^(?:\x1b\[[0-?]*[ -/]*[@-~])*\S+/)?.[0];
+        if (icon) variants.push(icon + "\x1b[0m");
+      }
+    }
+    const label = variants.find((value) => {
+      const width = visibleWidth(value);
+      return width > 0 && width + separatorWidth <= remaining;
+    });
+    if (!label) continue;
     const width = visibleWidth(label);
-    const cellWidth = width + separatorWidth;
-    if (!width || cellWidth > remaining) continue;
     priority.push({ key, text, width });
     priorityPrefix += label + dimSeparator;
-    remaining -= cellWidth;
+    remaining -= width + separatorWidth;
   }
   const agentPrefix =
     !compact && model.activeAgent ? model.activeAgent + dimSeparator : "";
@@ -453,6 +466,7 @@ function layoutMainLine(
           [leftFlat, agentPrefix, fullName],
           [leftFlatNoCost, agentPrefix, fullName],
           [leftFlatNoCost, "", fullName],
+          [leftNoSession, "", fullName],
           [leftNoBranch, "", fullName],
           [leftNoBranch, "", shortName],
         ];
