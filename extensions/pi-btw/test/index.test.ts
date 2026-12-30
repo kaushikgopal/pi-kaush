@@ -68,6 +68,8 @@ function createHarness(
     persisted?: boolean;
     leafId?: string | null;
     cancelFork?: boolean;
+    missingChild?: boolean;
+    beforeFork?: () => void;
     customSessionDir?: string;
   } = {},
 ) {
@@ -79,12 +81,14 @@ function createHarness(
   const childMessages: string[] = [];
   const forks: Array<{ leafId: string; position: string }> = [];
   const pi = {
+    getCommands: () => [],
     registerCommand(name: string, definition: any) {
       commands.push(name);
       if (name === "btw") handler = definition.handler;
     },
     on(name: string, eventHandler: (event: any, ctx: any) => void) {
       eventHandlers[name] = eventHandler;
+      return () => delete eventHandlers[name];
     },
     exec,
   };
@@ -93,6 +97,7 @@ function createHarness(
     mode: options.mode ?? "tui",
     isIdle: () => options.idle ?? true,
     sessionManager: {
+      getSessionId: () => "test-session",
       getSessionFile: () =>
         options.persisted === false ? undefined : sessionFile,
       getLeafId: () =>
@@ -102,7 +107,15 @@ function createHarness(
     async fork(leafId: string, forkOptions: any) {
       forks.push({ leafId, position: forkOptions.position });
       if (options.cancelFork) return { cancelled: true };
-      await forkOptions.withSession({
+      options.beforeFork?.();
+      const before = eventHandlers.session_before_fork?.(
+        { entryId: leafId, position: forkOptions.position },
+        ctx,
+      ) as { cancel?: boolean } | undefined;
+      if (before?.cancel) return { cancelled: true };
+      eventHandlers.session_shutdown?.({ reason: "fork" }, ctx);
+      const child = {
+        sessionManager: { getSessionId: () => "child" },
         ui: {
           notify(message: string, level: string) {
             childNotifications.push({ message, level });
@@ -111,7 +124,10 @@ function createHarness(
         async sendUserMessage(message: string) {
           childMessages.push(message);
         },
-      });
+      };
+      if (!options.missingChild)
+        eventHandlers.session_start?.({ reason: "fork" }, child);
+      await forkOptions.withSession(child);
       return { cancelled: false };
     },
     ui: {
@@ -125,6 +141,7 @@ function createHarness(
   if (!handler) throw new Error("/btw was not registered");
   return {
     btw: (args: string) => handler!(args, ctx),
+    parentManager: ctx.sessionManager,
     startAgent: () => eventHandlers.before_agent_start?.({}, ctx),
     commands,
     notifications,
@@ -956,4 +973,35 @@ describe("Herdr", () => {
       "at least one completed response",
     );
   });
+});
+
+test("withholds the fork question when the replacement cannot verify its guard", async () => {
+  const h = createHarness(async () => success(), { missingChild: true });
+  await h.btw("PRIVATE");
+  expect(h.childMessages).toEqual([]);
+  expect(h.childNotifications.at(-1)?.message).toContain("Neuralyzer");
+});
+
+test("activation before the fork hook cancels the fork", async () => {
+  const controller = new AbortController();
+  vi.stubGlobal(Symbol.for("@pi-kaush/pi-neuralyzer/guard"), new WeakMap());
+  const h = createHarness(async () => success(), {
+    beforeFork: () => controller.abort(),
+  });
+  const registry = (globalThis as Record<symbol, WeakMap<object, object>>)[
+    Symbol.for("@pi-kaush/pi-neuralyzer/guard")
+  ];
+  // Install an Off owner on the parent manager the harness uses.
+  const manager = h.parentManager;
+  registry?.set(manager, {
+    version: 1,
+    id: "test-session",
+    mode: "off",
+    signal: controller.signal,
+    scrub: () => {},
+  });
+  await h.btw("PRIVATE");
+  expect(h.childMessages).toEqual([]);
+  expect(h.notifications.at(-1)?.message).toContain("Neuralyzer");
+  vi.unstubAllGlobals();
 });

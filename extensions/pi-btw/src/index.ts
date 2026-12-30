@@ -3,6 +3,7 @@ import {
   type ExtensionAPI,
   type ExtensionCommandContext,
 } from "@earendil-works/pi-coding-agent";
+import { guardV1 } from "@pi-kaush/pi-neuralyzer/guard";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
@@ -10,6 +11,8 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { compactPrompt } from "./compact.ts";
 
+const PRIVACY_WARNING =
+  "Side session withheld: Pi cannot verify Neuralyzer protection in the child before sharing conversation data.";
 const HERDR_TIMEOUT_MS = 15_000;
 const HERDR_BUSY_RETRIES = 30;
 const HERDR_BUSY_DELAY_MS = 100;
@@ -202,6 +205,7 @@ async function launchRex(
   sessionTarget: SessionTarget | undefined,
   prompt: string,
   options: BtwOptions,
+  canShare: () => boolean,
 ): Promise<LaunchResult> {
   const forwardEnv = rexForwardEnvironment();
   const invocation = getPiInvocation();
@@ -243,6 +247,10 @@ async function launchRex(
     command = [...baseCommand, "--", normalizedPrompt];
   }
 
+  if (!canShare()) {
+    if (promptFile) await unlink(promptFile).catch(() => {});
+    return { ok: false, reason: PRIVACY_WARNING };
+  }
   let split: ExecResult;
   try {
     split = await pi.exec(
@@ -303,6 +311,7 @@ async function launchHerdr(
   sessionTarget: SessionTarget | undefined,
   prompt: string,
   options: BtwOptions,
+  canShare: () => boolean,
 ): Promise<LaunchResult> {
   if (!process.env.HERDR_PANE_ID) {
     return {
@@ -371,6 +380,7 @@ async function launchHerdr(
   let start: ExecResult | undefined;
   try {
     for (let attempt = 0; attempt < HERDR_BUSY_RETRIES; attempt++) {
+      if (!canShare()) return { ok: false, reason: PRIVACY_WARNING };
       start = await pi.exec(herdr, startArgs, { timeout: HERDR_TIMEOUT_MS });
       if (!isHerdrPaneBusy(start) || start.code === 0 || start.killed) break;
       await delay(HERDR_BUSY_DELAY_MS);
@@ -390,6 +400,7 @@ async function launchHerdr(
     };
   }
 
+  if (!canShare()) return { ok: false, reason: PRIVACY_WARNING };
   let submitted: ExecResult;
   try {
     submitted = await pi.exec(herdr, ["agent", "prompt", agentName, prompt], {
@@ -413,32 +424,91 @@ async function launchHerdr(
   return { ok: true, target: agentName };
 }
 
-async function switchToFork(
+// Pi reloads extensions on replacement. withSession supplies the child context,
+// but only the new extension instance has the matching API for guard discovery.
+type Guard = ReturnType<typeof guardV1>;
+type Replacement = "fork" | "new";
+const checksKey = Symbol.for("@pi-kaush/pi-btw/replacement-checks/v1");
+const runtime: typeof globalThis & {
+  [checksKey]?: WeakMap<
+    object,
+    (reason: Replacement, mode: Guard["mode"]) => boolean
+  >;
+} = globalThis;
+const childChecks = (runtime[checksKey] ??= new WeakMap());
+
+async function replaceSession(
+  pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
-  prompt: string,
+  guard: Guard,
+  question: string,
+  reason: Replacement,
 ): Promise<void> {
   const leafId = ctx.sessionManager.getLeafId();
-  if (!leafId) {
+  if (reason === "fork" && !leafId) {
     ctx.ui.notify(
       "The current session has no conversation to fork yet.",
       "warning",
     );
     return;
   }
-
-  const result = await ctx.fork(leafId, {
-    position: "at",
-    withSession: async (child) => {
+  // The old context is stale by withSession. For an absent plugin the last
+  // opportunity to confirm absence is session_shutdown, before invalidation.
+  let endedAbsent = false;
+  // Last cancellable point before Pi copies the branch or replaces the parent.
+  const unchanged = () => ({ cancel: !guard.isCurrent() });
+  const unsubscribe = [
+    reason === "fork"
+      ? pi.on("session_before_fork", unchanged)
+      : pi.on("session_before_switch", (event) =>
+          event.reason === "new" ? unchanged() : undefined,
+        ),
+    pi.on("session_shutdown", (event) => {
+      endedAbsent =
+        event.reason === reason && guard.mode === "absent" && guard.isCurrent();
+    }),
+  ];
+  const withSession: NonNullable<
+    Parameters<ExtensionCommandContext["newSession"]>[0]
+  >["withSession"] = async (child) => {
+    const check = childChecks.get(child.sessionManager);
+    childChecks.delete(child.sessionManager);
+    if (
+      !(endedAbsent || guard.endedOff(reason)) ||
+      !check?.(reason, guard.mode)
+    ) {
       child.ui.notify(
-        "Herdr or Rex is unavailable, so /btw switched to a fork. The original session is saved but dormant; use /resume to return.",
-        "info",
+        reason === "fork"
+          ? "Question withheld: Neuralyzer protection changed during the fork. Pi already copied this conversation into the new local session. Use /resume to return."
+          : "Question withheld: Neuralyzer protection changed while opening the new session. Use /resume to return.",
+        "warning",
       );
-      await child.sendUserMessage(prompt);
-    },
-  });
-
-  if (result.cancelled) {
-    ctx.ui.notify("The side-session fork was cancelled.", "warning");
+      return;
+    }
+    await child.sendUserMessage(question);
+    child.ui.notify(
+      reason === "fork"
+        ? "Herdr or Rex is unavailable, so /btw switched to a fork. The original session is saved but dormant; use /resume to return."
+        : "Opened a fresh session. Use /resume to return to the original.",
+      "info",
+    );
+  };
+  try {
+    const result =
+      reason === "fork" && leafId
+        ? await ctx.fork(leafId, { position: "at", withSession })
+        : await ctx.newSession({ withSession });
+    if (result.cancelled)
+      ctx.ui.notify(
+        guard.isCurrent()
+          ? reason === "fork"
+            ? "The side-session fork was cancelled."
+            : "New session cancelled."
+          : PRIVACY_WARNING,
+        "warning",
+      );
+  } finally {
+    for (const stop of unsubscribe) stop();
   }
 }
 
@@ -540,6 +610,15 @@ async function runBtw(
     ctx.ui.notify(`/${command} requires an interactive Pi session.`, "warning");
     return;
   }
+  // Forking exposes history before withSession runs. Even a fresh session
+  // invalidates the parent before we can verify its replacement.
+  const guard = guardV1(pi, ctx);
+  const canShare = () =>
+    (guard.mode === "absent" || guard.mode === "off") && guard.isCurrent();
+  if (!canShare()) {
+    ctx.ui.notify(PRIVACY_WARNING, "warning");
+    return;
+  }
   const rex = process.env.HERDR_ENV === "1" ? undefined : rexSession();
   const hosted = process.env.HERDR_ENV === "1" || rex;
   const compact = command === "btwc";
@@ -559,11 +638,16 @@ async function runBtw(
     );
     return;
   }
-  if (!hosted && !compact) return switchToFork(ctx, prompt);
+  if (!hosted && !compact)
+    return replaceSession(pi, ctx, guard, prompt, "fork");
   const leaf = ctx.isIdle()
     ? ctx.sessionManager.getLeafId()
     : (activeRunBaseLeafId ?? null);
   const question = compact ? await compactPrompt(ctx, leaf, prompt) : prompt;
+  if (!canShare()) {
+    ctx.ui.notify(PRIVACY_WARNING, "warning");
+    return;
+  }
   if (hosted) {
     const sessionTarget = compact
       ? undefined
@@ -572,8 +656,16 @@ async function runBtw(
 
     const hostName = rex ? "Rex" : "Herdr";
     const result = rex
-      ? await launchRex(pi, ctx, rex, sessionTarget, question, options)
-      : await launchHerdr(pi, ctx, sessionTarget, question, options);
+      ? await launchRex(
+          pi,
+          ctx,
+          rex,
+          sessionTarget,
+          question,
+          options,
+          canShare,
+        )
+      : await launchHerdr(pi, ctx, sessionTarget, question, options, canShare);
     if (!result.ok) {
       ctx.ui.notify(`Failed to open side session: ${result.reason}`, "error");
       return;
@@ -590,21 +682,25 @@ async function runBtw(
     ctx.ui.notify("The conversation changed. Run /btwc again.", "warning");
     return;
   }
-  const result = await ctx.newSession({
-    withSession: async (child) => {
-      child.ui.notify(
-        "Opened a fresh session. Use /resume to return to the original.",
-        "info",
-      );
-      await child.sendUserMessage(question);
-    },
-  });
-  if (result.cancelled) ctx.ui.notify("New session cancelled.", "warning");
+  return replaceSession(pi, ctx, guard, question, "new");
 }
 
 export default function piBtw(pi: ExtensionAPI) {
   let activeRunBaseLeafId: string | null | undefined;
 
+  pi.on("session_start", (event, ctx) => {
+    if (event.reason !== "new" && event.reason !== "fork") return;
+    const id = ctx.sessionManager.getSessionId();
+    childChecks.set(ctx.sessionManager, (reason, mode) => {
+      const child = guardV1(pi, ctx);
+      return (
+        event.reason === reason &&
+        child.mode === mode &&
+        child.isCurrent() &&
+        ctx.sessionManager.getSessionId() === id
+      );
+    });
+  });
   pi.on("before_agent_start", (_event, ctx) => {
     activeRunBaseLeafId = ctx.sessionManager.getLeafId();
   });

@@ -2,6 +2,8 @@
 
 Use `/btw` to fork the current conversation or `/btwc` to start fresh with relevant excerpts.
 
+When Neuralyzer is on, locked or registered but unavailable, both commands stop before checking relevance or opening a side session. Pi cannot verify the child’s protection before sharing the conversation or replacing the parent. With Neuralyzer off or absent, the behavior below applies. If Neuralyzer turns on while a hostless side session opens, the question is withheld. Pi may already have copied the conversation into the new local session by then.
+
 The extension opens a side session in this order: Herdr, Rex, then Pi's fork fallback. Herdr and Rex open a parallel Pi session in a right-hand pane or block. Without either host, Pi switches to the fork in the current terminal; the original remains saved and can be reopened with Pi's built-in `/resume` command.
 
 Neither command runs a background service. Both pass the current Intercom scope to hosted sessions without requiring pi-intercom.

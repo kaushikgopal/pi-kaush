@@ -36,7 +36,8 @@
     ]
   },
   "dependencies": {
-    "@pi-kaush/decision-compaction": "^0.1.0"
+    "@pi-kaush/decision-compaction": "^0.1.0",
+    "@pi-kaush/pi-neuralyzer": "^0.2.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=0.80.6"

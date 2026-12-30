@@ -12,10 +12,11 @@ import register from "../src/index.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-function harness() {
+function harness(neuralyzer = false) {
   vi.stubEnv("HERDR_ENV", "0");
   vi.stubEnv("REX_BLOCK", "");
   const sessionManager = SessionManager.inMemory();
@@ -26,11 +27,37 @@ function harness() {
   const notify = vi.fn();
   const sendUserMessage = vi.fn();
   const isIdle = vi.fn(() => true);
+  const childManager = SessionManager.inMemory();
+  const transition = vi.fn();
+  const handlers = new Map<
+    string,
+    (event: object, ctx: ExtensionCommandContext) => void
+  >();
+  const beforeSwitch = vi.fn();
   const newSession = vi.fn(async ({ withSession }) => {
-    await withSession({ ui: { notify }, sendUserMessage });
+    beforeSwitch();
+    const before = handlers.get("session_before_switch")?.(
+      { reason: "new" },
+      ctx,
+    ) as { cancel?: boolean } | undefined;
+    if (before?.cancel) return { cancelled: true };
+    transition();
+    handlers.get("session_shutdown")?.({ reason: "new" }, ctx);
+    const child = {
+      sessionManager: childManager,
+      ui: { notify },
+      sendUserMessage,
+    };
+    handlers.get("session_start")?.(
+      { reason: "new" },
+      child as unknown as ExtensionCommandContext,
+    );
+    await withSession(child);
     return { cancelled: false };
   });
+  const fork = vi.fn();
   const ctx = {
+    fork,
     mode: "tui",
     cwd: process.cwd(),
     sessionManager,
@@ -51,23 +78,34 @@ function harness() {
     throw Error("missing /btwc");
   };
   let start = () => {};
+  let btw = run;
   register({
+    getCommands: () =>
+      neuralyzer ? [{ source: "extension", name: "neuralyzer" }] : [],
     exec,
     registerCommand(
       name: string,
       command: Parameters<ExtensionAPI["registerCommand"]>[1],
     ) {
+      if (name === "btw") btw = (args) => command.handler(args, ctx);
       if (name === "btwc") run = (args) => command.handler(args, ctx);
     },
     on(
       name: string,
       handler: (event: object, ctx: ExtensionCommandContext) => void,
     ) {
+      handlers.set(name, handler);
       if (name === "before_agent_start") start = () => handler({}, ctx);
+      return () => handlers.delete(name);
     },
   } as unknown as ExtensionAPI);
   return {
     add,
+    childManager,
+    transition,
+    beforeSwitch,
+    btw,
+    fork,
     sessionManager,
     run,
     start,
@@ -280,4 +318,156 @@ test("rejects unsupported in-place launches before sending history", async () =>
   await h.run("question");
   expect(h.classify).not.toHaveBeenCalled();
   expect(h.newSession).not.toHaveBeenCalled();
+});
+
+function installGuard(manager: SessionManager, mode: "off" | "on" | "locked") {
+  const controller = new AbortController();
+  const scrub = vi.fn();
+  const owner = {
+    version: 1,
+    id: manager.getSessionId(),
+    mode,
+    signal: controller.signal,
+    scrub,
+  };
+  vi.stubGlobal(
+    Symbol.for("@pi-kaush/pi-neuralyzer/guard"),
+    new WeakMap([[manager, owner]]),
+  );
+  return controller;
+}
+
+test.each(["on", "locked", "missing registration"] as const)(
+  "Neuralyzer %s withholds both commands before any handoff",
+  async (mode) => {
+    for (const host of ["in-place", "Herdr", "Rex"]) {
+      const h = harness(true);
+      if (mode !== "missing registration") installGuard(h.sessionManager, mode);
+      if (host === "Herdr") {
+        vi.stubEnv("HERDR_ENV", "1");
+        vi.stubEnv("HERDR_PANE_ID", "parent");
+      }
+      if (host === "Rex") vi.stubEnv("REX_BLOCK", "parent");
+      h.add("PRIVATE history");
+      await h.run("PRIVATE question");
+      await h.btw("PRIVATE question");
+      expect(h.classify).not.toHaveBeenCalled();
+      expect(h.exec).not.toHaveBeenCalled();
+      expect(h.newSession).not.toHaveBeenCalled();
+      expect(h.fork).not.toHaveBeenCalled();
+      expect(h.sendUserMessage).not.toHaveBeenCalled();
+      expect(h.notify.mock.calls).toEqual(
+        Array(2).fill([expect.stringContaining("Neuralyzer"), "warning"]),
+      );
+      expect(JSON.stringify(h.notify.mock.calls)).not.toContain("PRIVATE");
+    }
+  },
+);
+
+test("explicitly off keeps the existing classifier and fresh session", async () => {
+  const h = harness(true);
+  const parent = installGuard(h.sessionManager, "off");
+  h.transition.mockImplementation(() => {
+    parent.abort("new");
+    installGuard(h.childManager, "off");
+  });
+  h.add("Cache policy");
+  h.classify.mockResolvedValue(results(1));
+  await h.run("Cache?");
+  expect(h.classify.mock.calls[0]?.[1].state).toEqual({
+    request: "Cache?",
+    lines: { line_0: "user: Cache policy" },
+  });
+  expect(h.sendUserMessage.mock.calls[0]?.[0]).toContain("Cache policy");
+});
+
+test("revocation during selection stops before session replacement", async () => {
+  const h = harness(true);
+  const guard = installGuard(h.sessionManager, "off");
+  h.add("Cache policy");
+  h.classify.mockImplementation(async () => {
+    guard.abort();
+    return results(1);
+  });
+  await h.run("Cache?");
+  expect(h.newSession).not.toHaveBeenCalled();
+  expect(h.notify).toHaveBeenCalledWith(
+    expect.stringContaining("Neuralyzer"),
+    "warning",
+  );
+});
+
+test.each([1, 2])(
+  "revocation after Herdr step %i prevents further handoff",
+  async (step) => {
+    const h = harness(true);
+    const guard = installGuard(h.sessionManager, "off");
+    vi.stubEnv("HERDR_ENV", "1");
+    vi.stubEnv("HERDR_PANE_ID", "parent");
+    h.exec.mockImplementation(async () => {
+      if (h.exec.mock.calls.length === step) guard.abort();
+      return {
+        code: 0,
+        stdout: JSON.stringify({ result: { pane: { pane_id: "child" } } }),
+        stderr: "",
+      };
+    });
+    await h.run("PRIVATE");
+    expect(h.exec.mock.calls).toHaveLength(step);
+    expect(JSON.stringify(h.exec.mock.calls)).not.toContain("PRIVATE");
+    expect(h.notify.mock.calls.at(-1)?.[0]).toContain("Neuralyzer");
+  },
+);
+
+test.each([
+  "toggle",
+  "wrong shutdown",
+  "protected child",
+  "missing registration",
+] as const)(
+  "hostless /btwc withholds the prompt on %s during replacement",
+  async (failure) => {
+    const h = harness(true);
+    const parent = installGuard(h.sessionManager, "off");
+    h.transition.mockImplementation(() => {
+      parent.abort(
+        failure === "toggle"
+          ? "toggle"
+          : failure === "wrong shutdown"
+            ? "fork"
+            : "new",
+      );
+      if (failure !== "missing registration")
+        installGuard(
+          h.childManager,
+          failure === "protected child" ? "on" : "off",
+        );
+    });
+    await h.run("PRIVATE question");
+    expect(h.sendUserMessage).not.toHaveBeenCalled();
+    expect(h.notify.mock.calls.at(-1)?.[0]).toContain("Neuralyzer");
+  },
+);
+
+test("activation before the replacement hook cancels the new session", async () => {
+  const h = harness(true);
+  const parent = installGuard(h.sessionManager, "off");
+  h.beforeSwitch.mockImplementation(() => parent.abort("toggle"));
+  h.add("Cache policy");
+  h.classify.mockResolvedValue(results(1));
+  await h.run("PRIVATE question");
+  expect(h.transition).not.toHaveBeenCalled();
+  expect(h.sendUserMessage).not.toHaveBeenCalled();
+  expect(h.notify.mock.calls.at(-1)).toEqual([
+    expect.stringContaining("Neuralyzer"),
+    "warning",
+  ]);
+});
+
+test("absent Neuralyzer still opens the fresh session", async () => {
+  const h = harness();
+  h.add("Cache policy");
+  h.classify.mockResolvedValue(results(1));
+  await h.run("Cache?");
+  expect(h.sendUserMessage.mock.calls[0]?.[0]).toContain("Cache policy");
 });
