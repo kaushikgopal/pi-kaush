@@ -1,6 +1,6 @@
 {
   "name": "@pi-kaush/pi-tab-name",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Name Pi sessions and terminal tabs from the first prompt, cheaply.",
   "license": "MIT",
   "author": "Kaushik Gopal",
