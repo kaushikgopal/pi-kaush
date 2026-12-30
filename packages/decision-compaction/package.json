@@ -30,7 +30,7 @@
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kaushikgopal/pi-kaush.git",
+    "url": "git+https://github.com/k4ush/pi-kaush.git",
     "directory": "packages/decision-compaction"
   }
 }

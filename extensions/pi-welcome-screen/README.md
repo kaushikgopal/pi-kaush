@@ -2,7 +2,7 @@
 
 A compact, centered startup screen for the [Pi coding agent](https://pi.dev). It keeps Pi's loaded context, skills, prompts, and extensions visible while replacing the stock header with a responsive branded layout that leaves two columns inside each terminal edge whenever width permits.
 
-![Responsive Pi welcome screen in three-column, two-column, and stacked layouts](https://raw.githubusercontent.com/kaushikgopal/pi-kaush/main/extensions/pi-welcome-screen/assets/pi-welcome.webp)
+![Responsive Pi welcome screen in three-column, two-column, and stacked layouts](https://raw.githubusercontent.com/k4ush/pi-kaush/main/extensions/pi-welcome-screen/assets/pi-welcome.webp)
 
 ### Install
 

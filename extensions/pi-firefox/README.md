@@ -66,11 +66,11 @@ The default state, screenshot, and log paths use `$XDG_CACHE_HOME/firefox-agent`
 
 The Firefox CLI 0.4.1 baseline measured fixture HTML, CLI snapshot text and JSON, and the pure core summary helper. It does not measure final Pi wire output or claim tokenizer parity. Token estimates use bytes divided by four, not a provider tokenizer.
 
-The final synthetic live check passed 20 fill/click/wait/extract cycles. Full core JSON measured 370 bytes for a summary and 402 bytes per four-step workflow. Human-confirmed CTC adoption through the public Pi loader also passed. See [core measurements and limits](https://github.com/kaushikgopal/pi-kaush/blob/main/packages/firefox-agent-core/README.md#configuration-and-validation).
+The final synthetic live check passed 20 fill/click/wait/extract cycles. Full core JSON measured 370 bytes for a summary and 402 bytes per four-step workflow. Human-confirmed CTC adoption through the public Pi loader also passed. See [core measurements and limits](https://github.com/k4ush/pi-kaush/blob/main/packages/firefox-agent-core/README.md#configuration-and-validation).
 
-The real Pi-loader fixture returned 327 model-facing text bytes for a summary and 1,186 for a full read. Native result envelopes measured 1,116 and 3,749 bytes, respectively. These are byte measurements, not provider token counts. See [native result measurements](https://github.com/kaushikgopal/pi-kaush/blob/main/.agents/dox/report-firefox-pi-wire-live.json).
+The real Pi-loader fixture returned 327 model-facing text bytes for a summary and 1,186 for a full read. Native result envelopes measured 1,116 and 3,749 bytes, respectively. These are byte measurements, not provider token counts. See [native result measurements](https://github.com/k4ush/pi-kaush/blob/main/.agents/dox/report-firefox-pi-wire-live.json).
 
-See the [four-page source/helper baseline](https://github.com/kaushikgopal/pi-kaush/blob/main/.agents/dox/report-firefox-token-baseline.md).
+See the [four-page source/helper baseline](https://github.com/k4ush/pi-kaush/blob/main/.agents/dox/report-firefox-token-baseline.md).
 
 ## Install locally
 

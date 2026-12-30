@@ -18,13 +18,13 @@
     "subagents",
     "prompt-templates"
   ],
-  "homepage": "https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-inline-identifier#readme",
+  "homepage": "https://github.com/k4ush/pi-kaush/tree/main/extensions/pi-inline-identifier#readme",
   "bugs": {
-    "url": "https://github.com/kaushikgopal/pi-kaush/issues"
+    "url": "https://github.com/k4ush/pi-kaush/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kaushikgopal/pi-kaush.git",
+    "url": "git+https://github.com/k4ush/pi-kaush.git",
     "directory": "extensions/pi-inline-identifier"
   },
   "files": [

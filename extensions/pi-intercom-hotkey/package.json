@@ -13,13 +13,13 @@
     "intercom",
     "hotkey"
   ],
-  "homepage": "https://github.com/kaushikgopal/pi-kaush/tree/main/extensions/pi-intercom-hotkey#readme",
+  "homepage": "https://github.com/k4ush/pi-kaush/tree/main/extensions/pi-intercom-hotkey#readme",
   "bugs": {
-    "url": "https://github.com/kaushikgopal/pi-kaush/issues"
+    "url": "https://github.com/k4ush/pi-kaush/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kaushikgopal/pi-kaush.git",
+    "url": "git+https://github.com/k4ush/pi-kaush.git",
     "directory": "extensions/pi-intercom-hotkey"
   },
   "files": [

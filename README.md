@@ -70,7 +70,7 @@ Restart Pi or run `/reload`. To pin a specific release, append its version, such
 Clone the repository:
 
 ```sh
-git clone https://github.com/kaushikgopal/pi-kaush.git
+git clone https://github.com/k4ush/pi-kaush.git
 cd pi-kaush
 npm ci --ignore-scripts
 npm run check
@@ -107,7 +107,7 @@ Packages publish from `.github/workflows/publish.yml` with npm Trusted Publishin
 Each npm package must trust the following publisher:
 
 - Provider: GitHub Actions
-- Organization or user: `kaushikgopal`
+- Organization or user: `k4ush`
 - Repository: `pi-kaush`
 - Workflow filename: `publish.yml`
 - Environment: `npm`
