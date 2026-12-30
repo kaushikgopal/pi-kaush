@@ -12,6 +12,11 @@
  * model the user trusts with it, such as one behind a local scrubbing
  * proxy. Prompts read back from history and sessions inside an Obsidian
  * vault always stay local.
+ *
+ * Neuralyzer: when pi-neuralyzer is on or locked for this session, a request
+ * goes only to the explicitly listed model, carrying only the prompt as
+ * Neuralyzer scrubbed it. If the scrub can't happen, the session stays
+ * unnamed. Never raw, never retried. Off or not installed: as above.
  */
 
 import { existsSync, realpathSync } from "node:fs";
@@ -22,6 +27,7 @@ import {
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { loadExtensionModels } from "@pi-kaush/pi-model-profiles";
+import { guardV1 } from "@pi-kaush/pi-neuralyzer/guard";
 import { pickRemoteModel, type RemoteModel } from "./models.ts";
 import {
   candidateWords,
@@ -33,12 +39,15 @@ import {
   pickWords,
   piTitle,
   promptText,
+  stripPlaceholders,
   typedPrompt,
   type Candidate,
 } from "./naming.ts";
 
 export const PROFILE_ENTRY = "pi-tab-name";
 export const REMOTE_TIMEOUT_MS = 2_500;
+/** A scrub may cold-start Neuralyzer's model; this bounds scrub plus request. */
+export const PROTECTED_TIMEOUT_MS = 15_000;
 export const HERDR_TIMEOUT_MS = 1_000;
 /** Room for a short title, plus models that think a little regardless. */
 const MAX_OUTPUT_TOKENS = 256;
@@ -107,8 +116,10 @@ export default function tabName(pi: ExtensionAPI) {
     state = "naming";
     const controller = new AbortController();
     job = controller;
+    // Captured before any await, so a later toggle can only block this attempt.
+    const guard = guardV1(pi, ctx, controller.signal);
     // Not awaited: naming never delays the agent.
-    void nameSession(ctx, words, request, controller.signal)
+    void nameSession(ctx, words, request, guard, controller.signal)
       .catch(() => undefined)
       .finally(() => {
         if (job === controller) job = undefined;
@@ -120,33 +131,107 @@ export default function tabName(pi: ExtensionAPI) {
     ctx: ExtensionContext,
     words: Candidate[],
     request: string | undefined,
+    guard: Guard,
     signal: AbortSignal,
   ) {
     const remote = request === undefined ? undefined : remoteModel(ctx);
-    const asked = remote
-      ? await withTimeout(
-          (s) => ask(ctx, remote, request!, words, s),
-          signal,
-          REMOTE_TIMEOUT_MS,
-        )
-      : undefined;
+    let name: string | undefined;
+    if (guard.mode === "off" || guard.mode === "absent") {
+      const asked = remote
+        ? await withTimeout(
+            (s) => ask(ctx, remote, request!, words, s),
+            signal,
+            REMOTE_TIMEOUT_MS,
+          )
+        : undefined;
+      name = asked ?? localName(words);
+    } else if (!remote || guard.mode === "blocked") {
+      // Protected but nothing may leave: the name stays on the machine.
+      name = localName(words);
+    } else {
+      const outcome = await withTimeout(
+        (s) => askScrubbed(ctx, guard, remote, request!, s),
+        signal,
+        PROTECTED_TIMEOUT_MS,
+      );
+      // No scrub, no name: never fall back to the unscrubbed prompt.
+      if (!outcome) return;
+      name = outcome.name ?? localName(outcome.words);
+    }
     if (signal.aborted || !unnamed()) return;
-    const name = asked ?? localName(words);
     // Every generated name is lowercase, acronyms included, so it reads
     // apart from names typed with /name, which keep their case.
     if (name) pi.setSessionName(name.toLowerCase());
   }
 }
 
+type Guard = ReturnType<typeof guardV1>;
+
+/**
+ * One request through Neuralyzer's guard. The guard scrubs the prompt and
+ * checks the destination; the request and every word in it come only from
+ * the scrubbed text. Undefined means the guard blocked it.
+ */
+async function askScrubbed(
+  ctx: ExtensionContext,
+  guard: Guard,
+  remote: RemoteModel,
+  request: string,
+  signal: AbortSignal,
+): Promise<{ name: string | undefined; words: Candidate[] } | undefined> {
+  const registry = ctx.modelRegistry;
+  const model =
+    remote.kind === "decision"
+      ? registry.findOfType("classifier", remote.provider, remote.id)
+      : registry.find(remote.provider, remote.id);
+  if (!model || signal.aborted) return undefined;
+  const result = await guard.run(
+    {
+      model,
+      configured: remote.configured,
+      items: [{ id: "prompt", text: request }],
+    },
+    async (attempt) => {
+      const scrubbed = attempt.items[0]?.text ?? "";
+      const words = candidateWords(promptText(stripPlaceholders(scrubbed)));
+      const raw = await withTimeout(
+        (s) =>
+          remote.kind === "decision"
+            ? decide(ctx, attempt.model as ClassifierModel, scrubbed, words, s)
+            : write(
+                ctx,
+                attempt.model as ChatModel,
+                scrubbed,
+                remote.thinkingLevel,
+                s,
+              ),
+        attempt.signal,
+        REMOTE_TIMEOUT_MS,
+      );
+      const name =
+        raw === undefined ? undefined : cleanTitle(stripPlaceholders(raw));
+      return { name, words };
+    },
+  );
+  return result.status === "sent" ? result.value : undefined;
+}
+
+type ClassifierModel = Parameters<
+  ExtensionContext["modelRegistry"]["classify"]
+>[0];
+type ChatModel = Parameters<
+  ExtensionContext["modelRegistry"]["streamSimple"]
+>[0];
+
 /**
  * Runs one request and settles with undefined on failure, abort or timeout,
  * even if the provider ignores cancellation and never settles.
  */
-function withTimeout(
-  run: (signal: AbortSignal) => Promise<string | undefined>,
+function withTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T | undefined>,
   parent: AbortSignal,
   ms: number,
-): Promise<string | undefined> {
+): Promise<T | undefined> {
   const controller = new AbortController();
   const signal = AbortSignal.any([parent, controller.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,7 +241,7 @@ function withTimeout(
       resolve(undefined);
     }, ms);
   });
-  const request = run(signal).catch(() => undefined);
+  const request = run(signal).catch((): undefined => undefined);
   return Promise.race([request, expired]).finally(() => clearTimeout(timer));
 }
 

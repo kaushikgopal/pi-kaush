@@ -42,7 +42,8 @@
     }
   },
   "dependencies": {
-    "@pi-kaush/pi-model-profiles": "^0.1.5"
+    "@pi-kaush/pi-model-profiles": "^0.1.5",
+    "@pi-kaush/pi-neuralyzer": "^0.2.0"
   },
   "engines": {
     "node": ">=20"

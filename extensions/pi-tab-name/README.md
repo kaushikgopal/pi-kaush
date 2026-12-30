@@ -39,9 +39,21 @@ extensions:
 ```
 
 > [!CAUTION]
-> Listing a model sends it your prompt as you typed it, up to 500 characters. Only Pi's expanded skill text is removed. Emails, numbers, links, paths and code all go, unscrubbed. Without an entry, the name is made from scrubbed keywords on your machine, and nothing is sent.
+> Listing a model sends it your prompt as you typed it, up to 500 characters, unless Neuralyzer is on (below). Only Pi's expanded skill text is removed. Emails, numbers, links, paths and code all go, unscrubbed. Without an entry, the name is made from scrubbed keywords on your machine, and nothing is sent.
 >
-> I made it this way because my entry points at [Neuralyzer](https://github.com/k4ush/neuralyzer), a privacy project of mine that scrubs requests with a local model before they reach a provider. With that in front, I have no concerns sending the whole prompt for tab naming. Point the entry only at a model you'd trust with the prompt itself.
+> I made it this way because I run [Neuralyzer](https://github.com/k4ush/neuralyzer), a privacy project of mine that scrubs requests with a local model before they reach a provider. With it on, I have no concerns sending the prompt for tab naming. Without it, list only a model you'd trust with the prompt itself.
+
+### With Neuralyzer
+
+When the `pi-neuralyzer` extension is on for the session (`/neuralyzer`, or locked with `pi --neuralyzer`), naming goes through its guard:
+
+- The prompt is scrubbed by Neuralyzer first. Only the scrubbed text goes out, and only to the model you listed. There's no automatic choice.
+- If the scrub fails or is incomplete, nothing is sent and the session stays unnamed. The prompt is never sent raw and never retried.
+- If the listed model fails, the name is made from the scrubbed words. Placeholders such as `[EMAIL_1]` are removed from every name.
+- With no entry, naming stays local and nothing is scrubbed or sent.
+- An installed `pi-neuralyzer` too old to offer the guard blocks every request, so naming stays local.
+
+With Neuralyzer off or not installed, naming works as described above.
 
 Only the first candidate that is a logged-in chat model or a decision model is used, and it gets one request. If the request fails or takes longer than 2.5 seconds, the local name is used; no other provider is tried. A candidate's optional `thinkingLevel` is passed to the model; without it, the model doesn't think.
 
@@ -61,7 +73,8 @@ Pi puts the session name in the terminal title as `π - <name> - <folder>`.
 ## Privacy
 
 - **Without an entry:** nothing is sent anywhere. The local scrubbing removes things with a recognizable shape: numbers, emails, links, paths, code and keys. It can't recognize ordinary words that are sensitive by meaning, such as people's names, places or medical terms, so those can end up in the name.
-- **With an entry:** the prompt as typed, up to 500 characters, goes to that one model's provider, under that provider's terms.
+- **With an entry, Neuralyzer off:** the prompt as typed, up to 500 characters, goes to that one model's provider, under that provider's terms.
+- **With an entry, Neuralyzer on:** only the scrubbed prompt goes to that provider. Scrubbing can miss details, and the request's topic still reaches the provider.
 - **The name itself:** whether made locally or remotely, it is stored with the session and shown in `/resume`, the terminal title and, in Herdr, the tab label. Anyone who can see your screen or window list sees the topic.
 
 ## Remove

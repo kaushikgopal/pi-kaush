@@ -146,6 +146,14 @@ export function cleanTitle(raw: string): string | undefined {
   return line;
 }
 
+/** Neuralyzer's placeholders, such as `[PERSON_1]`, never belong in a name. */
+export function stripPlaceholders(text: string): string {
+  return text
+    .replace(/\[[A-Z][A-Z_]*_[1-9][0-9]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** The terminal title Pi itself shows for a named session. */
 export function piTitle(name: string, folder: string): string {
   return `π - ${name} - ${folder}`;

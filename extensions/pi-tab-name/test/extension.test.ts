@@ -26,6 +26,10 @@ interface Options {
   /** Earlier user prompts already in the session branch. */
   history?: string[];
   cwd?: string;
+  /** Neuralyzer for this session; omitted means not installed. */
+  neuralyzer?: "off" | "on" | "locked" | "stale-extension";
+  /** Neuralyzer's synthetic scrub; throwing or returning wrong counts fails it. */
+  scrub?: (texts: string[]) => string[] | Promise<string[]>;
 }
 
 function setup(options: Options = {}) {
@@ -44,6 +48,8 @@ function setup(options: Options = {}) {
       : { code: 0, stdout: "", stderr: "", killed: false },
   );
   const pi = {
+    getCommands: () =>
+      options.neuralyzer ? [{ source: "extension", name: "neuralyzer" }] : [],
     on: (event: string, handler: Handler) => handlers.set(event, handler),
     getSessionName: () => name,
     setSessionName: vi.fn((next: string) => {
@@ -91,23 +97,47 @@ function setup(options: Options = {}) {
       },
     }),
   );
+  const sessionManager = {
+    getSessionId: () => "synthetic-session",
+    getBranch: () =>
+      (options.history ?? []).map((text) => ({
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text }] },
+      })),
+  };
+  const scrubbed: string[][] = [];
+  if (options.neuralyzer && options.neuralyzer !== "stale-extension") {
+    registerNeuralyzer(sessionManager, options.neuralyzer, async (texts) => {
+      scrubbed.push(texts);
+      return options.scrub
+        ? options.scrub(texts)
+        : texts.map((t) => t.replaceAll("ops@example.com", "[EMAIL_1]"));
+    });
+  }
   const ctx = {
     mode: options.mode ?? "tui",
     cwd: options.cwd ?? workFolder("api"),
-    sessionManager: {
-      getBranch: () =>
-        (options.history ?? []).map((text) => ({
-          type: "message",
-          message: { role: "user", content: [{ type: "text", text }] },
-        })),
-    },
+    sessionManager,
     modelRegistry: {
       findOfType: (_type: string, provider: string, id: string) =>
         decision !== "missing" && `${provider}/${id}` === DECISION
-          ? { id }
+          ? {
+              provider,
+              id,
+              api: "google-gemini-decisions",
+              baseUrl: "https://example.invalid",
+            }
           : undefined,
-      find: (provider: string, id: string) =>
-        models.find((m) => m.provider === provider && m.id === id),
+      find: (provider: string, id: string) => {
+        const m = models.find((m) => m.provider === provider && m.id === id);
+        return (
+          m && {
+            ...m,
+            api: "openai-completions",
+            baseUrl: "https://example.invalid",
+          }
+        );
+      },
       hasConfiguredAuth: () => true,
       classify,
       streamSimple,
@@ -124,7 +154,17 @@ function setup(options: Options = {}) {
     await emit("before_agent_start", { prompt: text });
     await settle();
   }
-  return { pi, emit, prompt, classify, streamSimple, asked, sent, exec };
+  return {
+    pi,
+    emit,
+    prompt,
+    classify,
+    streamSimple,
+    asked,
+    sent,
+    scrubbed,
+    exec,
+  };
 }
 
 /** A real folder outside any vault, since unresolvable paths stay local. */
@@ -132,6 +172,30 @@ function workFolder(name: string) {
   const dir = join(mkdtempSync(join(tmpdir(), "work-")), name);
   mkdirSync(dir);
   return dir;
+}
+
+/**
+ * Registers a synthetic pi-neuralyzer owner the way the real extension does,
+ * through guardV1's shared registry, so the real guard code runs in tests.
+ */
+function registerNeuralyzer(
+  manager: object,
+  mode: "off" | "on" | "locked",
+  scrub: (texts: string[]) => Promise<string[]>,
+) {
+  const key = Symbol.for("@pi-kaush/pi-neuralyzer/guard");
+  const store = globalThis as unknown as Record<
+    symbol,
+    WeakMap<object, unknown>
+  >;
+  store[key] ??= new WeakMap();
+  store[key].set(manager, {
+    version: 1,
+    id: "synthetic-session",
+    mode,
+    signal: new AbortController().signal,
+    scrub,
+  });
 }
 
 async function settle() {
@@ -499,4 +563,125 @@ test("a throwing setSessionName never escapes as an unhandled rejection", async 
   } finally {
     process.off("unhandledRejection", unhandled);
   }
+});
+
+// Neuralyzer guard: on or locked means scrub-or-nothing.
+
+const IDENTIFIED =
+  "email ops@example.com about the postgres lock on the orders table";
+
+for (const mode of ["on", "locked"] as const) {
+  test(`with Neuralyzer ${mode}, the listed model gets only the scrubbed prompt`, async () => {
+    optIn(FLASH_LITE);
+    const t = setup({
+      neuralyzer: mode,
+      chat: { [FLASH_LITE]: "[EMAIL_1] Postgres Lock" },
+    });
+    await t.emit("session_start");
+    await t.prompt(IDENTIFIED);
+    expect(t.scrubbed).toEqual([[IDENTIFIED]]);
+    const sent = t.sent.join(" ");
+    expect(sent).not.toContain("ops@example.com");
+    expect(sent).toContain("[EMAIL_1] about the postgres lock");
+    expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock");
+  });
+}
+
+test("with Neuralyzer on and no listed model, nothing is scrubbed or sent", async () => {
+  const t = setup({ neuralyzer: "on", chat: { [FLASH_LITE]: "unused" } });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.scrubbed).toEqual([]);
+  expect(t.sent).toEqual([]);
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("email postgres lock");
+});
+
+test("with Neuralyzer on, a failed scrub leaves the session unnamed", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({
+    neuralyzer: "on",
+    chat: { [FLASH_LITE]: "unused" },
+    scrub: () => {
+      throw new Error("service down");
+    },
+  });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.sent).toEqual([]);
+  expect(t.pi.setSessionName).not.toHaveBeenCalled();
+});
+
+test("with Neuralyzer on, a partial scrub leaves the session unnamed", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({
+    neuralyzer: "on",
+    chat: { [FLASH_LITE]: "unused" },
+    scrub: () => [],
+  });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.sent).toEqual([]);
+  expect(t.pi.setSessionName).not.toHaveBeenCalled();
+});
+
+test("with Neuralyzer on, a failed remote call names from the scrubbed words", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({
+    neuralyzer: "on",
+    chat: { [FLASH_LITE]: "error" },
+    scrub: (texts) =>
+      texts.map((x) =>
+        x.replace("ops@example.com", "[EMAIL_1]").replace("postgres", "[DB_1]"),
+      ),
+  });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.asked).toEqual([FLASH_LITE]);
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("email lock orders");
+});
+
+test("with Neuralyzer on, a decision model sees only the scrubbed prompt", async () => {
+  optIn(DECISION);
+  const t = setup({ neuralyzer: "on", decision: "ok" });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.sent.join(" ")).not.toContain("ops@example.com");
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres lock orders");
+});
+
+test("an installed Neuralyzer without the guard blocks every request", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({
+    neuralyzer: "stale-extension",
+    chat: { [FLASH_LITE]: "unused" },
+  });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.sent).toEqual([]);
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("email postgres lock");
+});
+
+test("with Neuralyzer off, the listed model gets the prompt as typed", async () => {
+  optIn(FLASH_LITE);
+  const t = setup({
+    neuralyzer: "off",
+    chat: { [FLASH_LITE]: "Postgres Lock" },
+  });
+  await t.emit("session_start");
+  await t.prompt(IDENTIFIED);
+  expect(t.scrubbed).toEqual([]);
+  expect(t.sent.join(" ")).toContain("ops@example.com");
+});
+
+test("with Neuralyzer on, history and the vault never leave", async () => {
+  optIn(FLASH_LITE);
+  const resumed = setup({
+    neuralyzer: "on",
+    history: [IDENTIFIED],
+    chat: { [FLASH_LITE]: "unused" },
+  });
+  await resumed.emit("session_start", { reason: "resume" });
+  await resumed.prompt("now check the replica");
+  expect(resumed.sent).toEqual([]);
+  expect(resumed.scrubbed).toEqual([]);
 });

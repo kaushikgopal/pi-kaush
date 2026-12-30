@@ -25,6 +25,7 @@ test("the first usable configured model wins and keeps its thinking level", () =
     kind: "chat",
     provider: "claude-code",
     id: "haiku",
+    configured: "claude-code/haiku",
     thinkingLevel: "low",
   });
 });
@@ -34,6 +35,7 @@ test("a configured decision model is recognised", () => {
     kind: "decision",
     provider: "google-decisions",
     id: "gemini-decision-2",
+    configured: "google-decisions/gemini-decision-2",
   });
 });
 

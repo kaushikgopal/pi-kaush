@@ -14,6 +14,8 @@ export interface RemoteModel {
   kind: "chat" | "decision";
   provider: string;
   id: string;
+  /** The exact `provider/id` the user listed, for Neuralyzer's destination check. */
+  configured: string;
   thinkingLevel?: string;
 }
 
@@ -44,8 +46,14 @@ export function pickRemoteModel(
       : isDecision(ref.provider, ref.id)
         ? "decision"
         : undefined;
-    if (kind)
-      return { kind, ...ref, ...(thinkingLevel ? { thinkingLevel } : {}) };
+    if (kind) {
+      return {
+        kind,
+        ...ref,
+        configured: model,
+        ...(thinkingLevel ? { thinkingLevel } : {}),
+      };
+    }
   }
   return undefined;
 }
