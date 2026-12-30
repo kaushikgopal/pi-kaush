@@ -100,6 +100,11 @@ export default function tabName(pi: ExtensionAPI) {
 
   pi.on("before_agent_start", (event, ctx) => {
     if (state !== "waiting" || ctx.mode !== "tui") return;
+    // Pi 1.12 also starts runs from extension messages, which carry no
+    // prompt; only a prompt the user sent can name the session. Older Pi
+    // sends no messageType and always a prompt.
+    const prompt = userPrompt(event);
+    if (prompt === undefined) return;
     if (!unnamed()) {
       state = "done";
       return;
@@ -110,11 +115,10 @@ export default function tabName(pi: ExtensionAPI) {
     const earlier = forked
       ? undefined
       : firstPromptInHistory(ctx.sessionManager.getBranch());
-    const words = candidateWords(earlier ?? promptText(event.prompt));
+    const words = candidateWords(earlier ?? promptText(prompt));
     if (words.length < MIN_WORDS) return;
     // Only a prompt typed in this session may go to the opted-in model.
-    const request =
-      earlier === undefined ? typedPrompt(event.prompt) : undefined;
+    const request = earlier === undefined ? typedPrompt(prompt) : undefined;
     state = "naming";
     const controller = new AbortController();
     job = controller;
@@ -169,6 +173,16 @@ export default function tabName(pi: ExtensionAPI) {
 }
 
 type Guard = ReturnType<typeof guardV1>;
+
+/**
+ * The prompt of a run the user started, or undefined for any other run.
+ * Read structurally so it works with Pi 1.0's event type and 1.12's union.
+ */
+export function userPrompt(event: unknown): string | undefined {
+  const e = event as { messageType?: unknown; prompt?: unknown };
+  if (e.messageType !== undefined && e.messageType !== "user") return undefined;
+  return typeof e.prompt === "string" ? e.prompt : undefined;
+}
 
 /**
  * One request through Neuralyzer's guard. The guard scrubs the prompt and

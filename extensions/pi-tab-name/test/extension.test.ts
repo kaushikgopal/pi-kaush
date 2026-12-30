@@ -760,3 +760,29 @@ test("with Neuralyzer off the local name keeps today's behaviour", async () => {
   await t.prompt(SENSITIVE);
   expect(t.pi.setSessionName).toHaveBeenCalledWith("ask priya raman");
 });
+
+// Pi 1.12 makes before_agent_start a union; custom-message runs have no prompt.
+
+test("a run started by an extension message never names or throws", async () => {
+  const t = setup();
+  await t.emit("session_start");
+  await expect(
+    t.emit("before_agent_start", {
+      messageType: "custom",
+      message: { customType: "x", content: "postgres lock on orders" },
+    }),
+  ).resolves.toBeUndefined();
+  await settle();
+  expect(t.pi.setSessionName).not.toHaveBeenCalled();
+  // The attempt isn't spent: the user's first real prompt still names it.
+  await t.emit("before_agent_start", { messageType: "user", prompt: PROMPT });
+  await settle();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
+
+test("a Pi 1.0 event without messageType still names", async () => {
+  const t = setup();
+  await t.emit("session_start");
+  await t.prompt();
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("postgres queries hanging");
+});
