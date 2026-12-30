@@ -39,7 +39,7 @@
   "dependencies": {
     "@pi-kaush/decision-compaction": "^0.1.0",
     "@pi-kaush/pi-model-profiles": "^0.1.5",
-    "@pi-kaush/pi-neuralyzer": "^0.2.0"
+    "@pi-kaush/pi-neuralyzer": "^0.2.4"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": ">=1.0.0",

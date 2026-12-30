@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When `pi-neuralyzer` is on, locked or unable to confirm its state, stop `/btw` and `/btwc` before checking relevance or opening a side session. Requires `@pi-kaush/pi-neuralyzer` 0.2.4.
 - Add `/btwc` for fresh sessions with relevant excerpts selected by direct Gemini Decisions or local word matching.
 - Propagate the current Intercom scope to Herdr and Rex side sessions. Herdr receives a trimmed value, including empty for the default pool; Rex clears inherited scope when the parent is unscoped.
 - Add Rex side sessions to `/btw` after Herdr and before the fork fallback, including snapshots while the parent is responding.

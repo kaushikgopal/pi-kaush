@@ -271,6 +271,15 @@ A failed verbatim card and the succeeding native card are separate outcomes. Pre
     61,200 → ~3,400 tokens · auto (context full)
 ```
 
+### With Neuralyzer
+
+Pi's native compactor sends the conversation to the session model without passing through [Neuralyzer](https://github.com/k4ush/neuralyzer). So when `pi-neuralyzer` is on, locked, or installed but unable to confirm its state, native compaction never runs:
+
+- A planner listed under `extensions.pi-verbatim-compaction` in `profiles.yaml` gets the objective and transcript only after Neuralyzer scrubs them, and the plan is applied to your local originals.
+- With no listed planner, or when the scrub fails, compaction is cancelled with a warning. Nothing is sent and nothing is replaced. At 70% context you'll see an earlier warning; if compaction stays blocked, start a new session.
+
+With Neuralyzer off or not installed, the behavior above applies.
+
 ## Historical recall
 
 `verbatim_recall_history` performs bounded exact-text search over original entries in the current session branch, including material no longer present in active context. It is useful for paths, symbols, commands, errors, versions, and exact phrases.

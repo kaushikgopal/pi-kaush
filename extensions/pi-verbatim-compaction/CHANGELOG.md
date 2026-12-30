@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When `pi-neuralyzer` is on, locked or unable to confirm its state, send planner input only after Neuralyzer scrubs it, and only to the listed planner; otherwise cancel compaction with a warning. Native compaction never runs in that case, because it bypasses Neuralyzer. Requires `@pi-kaush/pi-neuralyzer` 0.2.4.
 - **Breaking:** Choose the planner model from the `extensions.pi-verbatim-compaction` entry in `~/.pi/agent/profiles.yaml`. `verbatimCompaction.planner.model` and `PI_VERBATIM_COMPACTION_PLANNER_MODEL` are no longer read. Without a usable entry, the planner uses the current model.
 - Share decision-based selection with `/btwc`. Limit classifier input to eligible conversation excerpts, reject uncertain deletions and index retained text for later checkpoints.
 - Prefer a constrained deletion-plan tool for strict-tool-capable OpenAI Responses models, retain strict text compatibility elsewhere, and recover only complete ranges inside recognized wrappers.
