@@ -11,7 +11,8 @@ import {
   type CompactionAttempt,
   type PreparedCompaction,
 } from "./compactor.ts";
-import { PlannerFailure, resolvePlannerModel, runPlanner } from "./planner.ts";
+import { PlannerFailure, resolvePlannerModel } from "./planner.ts";
+import { guardedPlanner, permitsNative, type Guard } from "./privacy.ts";
 import { buildTranscript, digestText } from "./transcript.ts";
 import type {
   CompactionSource,
@@ -50,8 +51,15 @@ export class SpeculationController {
     private readonly onPlannerResponse?: (usage: Usage) => void,
   ) {}
 
-  consider(ctx: ExtensionContext, settings: ExtensionSettings): void {
+  consider(
+    ctx: ExtensionContext,
+    settings: ExtensionSettings,
+    capture: (signal: AbortSignal) => Guard,
+  ): void {
     if (!settings.speculation.enabled || this.#job !== undefined) return;
+    const controller = new AbortController();
+    const guard = capture(controller.signal);
+    if (!permitsNative(guard)) return;
     const usage = ctx.getContextUsage();
     if (
       usage?.percent === null ||
@@ -90,7 +98,6 @@ export class SpeculationController {
     const modelIdentity = `${selected.kind}:${selected.model.provider}/${selected.model.id}`;
 
     const generation = this.#generation;
-    const controller = new AbortController();
     const snapshot: CandidateSnapshot = {
       transcript,
       objective: this.state.currentObjective,
@@ -107,15 +114,15 @@ export class SpeculationController {
       promise: Promise.resolve(undefined),
       settled: false,
     };
-    job.promise = runPlanner(
+    job.promise = guardedPlanner(
+      guard,
       {
         transcript,
         objective: snapshot.objective,
         targetRetainedTokens,
       },
       settings.planner,
-      { model: ctx.model, modelRegistry: ctx.modelRegistry },
-      controller.signal,
+      ctx,
       this.onPlannerResponse,
       selected,
     )

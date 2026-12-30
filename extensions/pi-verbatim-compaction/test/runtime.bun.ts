@@ -546,6 +546,220 @@ describe("persisted provenance", () => {
   });
 });
 
+describe("Neuralyzer compaction", () => {
+  function configurePlanner(id = "planner") {
+    writeFileSync(
+      join(process.env.PI_CODING_AGENT_DIR!, "profiles.yaml"),
+      "extensions:\n  pi-verbatim-compaction:\n    candidates:\n      - model: faux/" +
+        id +
+        "\n",
+    );
+  }
+
+  const mask = (texts: string[]) =>
+    texts.map((text) =>
+      text.replaceAll(/goal|result|focus|faux|x{20,}|y{20,}/g, "[PERSON_1]"),
+    );
+
+  for (const mode of ["locked", "on"]) {
+    test(`${mode}: masks the split turn, metadata, objective and instructions but applies line IDs to originals`, async () => {
+      configureSmallFixture();
+      configurePlanner();
+      process.env.PI_VERBATIM_COMPACTION_SPECULATION_ENABLED = "true";
+      const harness = createHarness("4,4\n10,10");
+      harness.installGuard({ mode, scrub: mask });
+      const event = compactionEvent();
+      event.customInstructions = "focus";
+      event.preparation.isSplitTurn = true;
+      event.preparation.turnPrefixMessages = [
+        event.preparation.messagesToSummarize.pop()!,
+      ];
+      harness.start(event.branchEntries);
+      harness.beforeAgentStart("goal");
+      harness.turnEnd();
+      expect(harness.completeCalls()).toBe(0);
+      expect(
+        harness.notifications.filter((n) => n.includes("70%")),
+      ).toHaveLength(1);
+      const result = await harness.beforeCompact(event);
+      expect(harness.completeCalls()).toBe(1);
+      const prompt = harness.plannerPrompts()[0];
+      expect(prompt).not.toMatch(
+        /\bgoal\b|\bresult\b|\bfocus\b|faux|x{20}|y{20}/,
+      );
+      expect(prompt).toContain("4→[PERSON_1]");
+      expect(prompt).toContain("10→[PERSON_1]");
+      expect(result?.compaction?.summary).toContain("goal");
+      expect(result?.compaction?.summary).not.toContain("[PERSON_1]");
+      expect(result?.compaction?.firstKeptEntryId).toBe("kept-entry");
+      expect(harness.tree(true)).toEqual({ cancel: true });
+    });
+  }
+
+  test("off falls back natively when the planner provider fails", async () => {
+    configureSmallFixture();
+    const harness = createHarness("4,4\n10,10");
+    harness.installGuard({
+      mode: "off",
+      scrub: () => {
+        throw Error("unexpected");
+      },
+    });
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+    Object.assign(harness.registry, {
+      complete: async () => {
+        throw new Error("provider down");
+      },
+    });
+    expect(await harness.beforeCompact(event)).toBeUndefined();
+  });
+
+  test("off passes through and permits ordinary native fallback", async () => {
+    configureSmallFixture();
+    const harness = createHarness("garbage");
+    harness.installGuard({
+      mode: "off",
+      scrub: () => {
+        throw Error("unexpected");
+      },
+    });
+    const event = compactionEvent();
+    harness.start(event.branchEntries);
+    expect(await harness.beforeCompact(event)).toBeUndefined();
+    expect(harness.plannerPrompts()[0]).toContain("goal");
+    expect(harness.tree(true)).toBeUndefined();
+  });
+
+  for (const scenario of [
+    "no candidate",
+    "unavailable candidate",
+    "disabled",
+    "empty input",
+    "partial",
+    "newline",
+    "revoked",
+    "reconfigured",
+    "provider failure",
+    "insufficient plan",
+  ]) {
+    test(`protected ${scenario} cancels instead of delegating to Pi`, async () => {
+      configureSmallFixture();
+      if (scenario !== "no candidate") configurePlanner();
+      if (scenario === "disabled")
+        process.env.PI_VERBATIM_COMPACTION_ENABLED = "false";
+      const harness = createHarness(
+        scenario === "provider failure" ? "garbage" : "3,3",
+        "stop",
+        scenario === "unavailable candidate" ? [] : undefined,
+      );
+      const controller = new AbortController();
+      harness.installGuard({
+        mode: "locked",
+        signal: controller.signal,
+        scrub: (texts: string[]) => {
+          if (scenario === "revoked") controller.abort();
+          if (scenario === "reconfigured") configurePlanner("other");
+          if (scenario === "partial") return texts.slice(0, 1);
+          if (scenario === "newline") return texts.map(() => "a\nb");
+          return mask(texts);
+        },
+      });
+      const event = compactionEvent();
+      if (scenario === "empty input")
+        event.preparation.messagesToSummarize = [];
+      harness.start(event.branchEntries);
+      expect(await harness.beforeCompact(event)).toEqual({ cancel: true });
+      expect(harness.completeCalls()).toBe(
+        ["provider failure", "insufficient plan"].includes(scenario) ? 1 : 0,
+      );
+      expect(harness.notifications.at(-1)).toContain("cancelled");
+    });
+  }
+
+  test("classifier scores scrubbed spans with stable IDs and no transport retries", async () => {
+    configureSmallFixture();
+    configurePlanner("decision");
+    const harness = createHarness("unused", "stop", []);
+    const event = compactionEvent();
+    event.customInstructions = "focus";
+    const requests: unknown[] = [];
+    let extra = false;
+    Object.assign(harness.registry, {
+      findOfType: () => ({
+        ...(model as object),
+        type: "classifier",
+        id: "decision",
+      }),
+      classify: async (
+        _model: unknown,
+        context: unknown,
+        options: { signal: AbortSignal; maxRetries: number },
+      ) => {
+        requests.push({
+          context,
+          maxRetries: options.maxRetries,
+          aborted: options.signal.aborted,
+        });
+        const score = { type: "score", score: 3, confidence: 1 };
+        return {
+          stopReason: "stop",
+          answers: {
+            line_0: score,
+            line_1: score,
+            ...(extra ? { line_2: score } : {}),
+          },
+        };
+      },
+    });
+    harness.installGuard({ mode: "on", scrub: mask });
+    harness.start(event.branchEntries);
+    const result = await harness.beforeCompact(event);
+    expect(requests).toMatchObject([
+      {
+        context: {
+          state: {
+            request: "[PERSON_1]\n[PERSON_1]\n[PERSON_1]",
+            lines: {
+              line_0: "user: [PERSON_1]\n[PERSON_1]",
+              line_1: "assistant: [PERSON_1]\n[PERSON_1]",
+            },
+          },
+        },
+        maxRetries: 0,
+        aborted: false,
+      },
+    ]);
+    expect(result?.compaction?.details.plannerParseMode).toBe(
+      "classifier-score",
+    );
+    expect(result?.compaction?.summary).not.toContain("[PERSON_1]");
+    extra = true;
+    expect(await harness.beforeCompact(event)).toEqual({ cancel: true });
+    expect(harness.completeCalls()).toBe(0);
+  });
+  for (const reason of ["manual", "threshold", "overflow"] as const) {
+    test(`blocks ${reason} and tree summaries if Neuralyzer has no working client`, async () => {
+      configureSmallFixture();
+      const harness = createHarness("4,4\n10,10");
+      harness.installGuard();
+      const event = compactionEvent();
+      harness.start(event.branchEntries);
+      expect(
+        await harness.beforeCompact({
+          ...event,
+          reason,
+          willRetry: reason === "overflow",
+        }),
+      ).toEqual({ cancel: true });
+      expect(harness.completeCalls()).toBe(0);
+      expect(harness.tree(true)).toEqual({ cancel: true });
+      expect(harness.tree(false)).toBeUndefined();
+      expect(harness.notifications.join(" ")).toContain("Neuralyzer");
+    });
+  }
+});
+
 describe("extension hook", () => {
   test("returns deterministic verbatim compaction with Pi boundary metadata", async () => {
     configureSmallFixture();
@@ -1345,6 +1559,7 @@ function createHarness(
       },
     },
     sessionManager: {
+      getSessionId: () => "fixture",
       getBranch: entries,
       getEntries: entries,
       getLeafId: () => branch.at(-1)?.id ?? null,
@@ -1363,7 +1578,10 @@ function createHarness(
     },
   } as unknown as ExtensionContext;
   const appended: { type: string; data: unknown }[] = [];
+  let installed = false;
   const pi = {
+    getCommands: () =>
+      installed ? [{ source: "extension", name: "neuralyzer" }] : [],
     on(name: string, handler: (...args: any[]) => any) {
       handlers.set(name, handler);
     },
@@ -1382,6 +1600,26 @@ function createHarness(
   verbatimCompaction(pi);
 
   return {
+    installGuard(owner?: object) {
+      installed = true;
+      if (!owner) return;
+      const key = Symbol.for("@pi-kaush/pi-neuralyzer/guard");
+      const registry = Reflect.get(globalThis, key) ?? new WeakMap();
+      Reflect.set(globalThis, key, registry);
+      registry.set(ctx.sessionManager, {
+        version: 1,
+        id: "fixture",
+        signal: new AbortController().signal,
+        ...owner,
+      });
+    },
+    tree(userWantsSummary: boolean) {
+      return handlers.get("session_before_tree")?.(
+        { preparation: { userWantsSummary, entriesToSummarize: branch } },
+        ctx,
+      );
+    },
+    registry: ctx.modelRegistry,
     start(nextBranch: SessionEntry[]) {
       branch = nextBranch;
       handlers.get("session_start")?.(

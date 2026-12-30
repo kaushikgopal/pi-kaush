@@ -84,6 +84,7 @@ export async function runDecisionPlanner(
   ctx: Pick<ExtensionContext, "modelRegistry">,
   signal: AbortSignal,
   onResponse?: (usage: Usage) => void,
+  protectedRun = false,
 ): Promise<PlannerResult> {
   const spans = buildCandidateSpans(input.transcript);
   if (spans.length === 0) {
@@ -116,8 +117,18 @@ export async function runDecisionPlanner(
     classifier: async (context, requestSignal) => {
       const response = await ctx.modelRegistry.classify(classifier, context, {
         signal: requestSignal,
+        ...(protectedRun ? { maxRetries: 0 } : {}),
         timeoutMs: settings.timeoutMs,
       });
+      if (
+        protectedRun &&
+        (Object.keys(response.answers).length !== spans.length ||
+          Object.keys(context.questions).some(
+            (key) => !Object.hasOwn(response.answers, key),
+          ))
+      ) {
+        throw new Error("Invalid decision answer IDs");
+      }
       usage = response.usage;
       return response;
     },

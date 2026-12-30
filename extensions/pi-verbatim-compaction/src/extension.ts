@@ -21,6 +21,12 @@ import {
   type SessionBeforeCompactResult,
 } from "./compactor.ts";
 import { PlannerFailure, resolvePlannerModel } from "./planner.ts";
+import {
+  captureGuard,
+  permitsNative,
+  CompactionBlocked,
+  type Guard,
+} from "./privacy.ts";
 import { registerRecallTool } from "./recall.ts";
 import { loadExtensionSettings } from "./settings.ts";
 import { SpeculationController } from "./speculation.ts";
@@ -53,18 +59,39 @@ export default function verbatimCompaction(pi: ExtensionAPI): void {
     recordPlannerUsage(state, usage);
   const speculation = new SpeculationController(state, observePlannerResponse);
 
+  let warned = false;
+  function consider(ctx: ExtensionContext) {
+    const guard = captureGuard(pi, ctx);
+    if (!permitsNative(guard)) {
+      speculation.invalidate(false);
+      if (!warned && (ctx.getContextUsage()?.percent ?? 0) >= 70) {
+        warned = true;
+        warn(
+          ctx,
+          "Context is at least 70% full. Neuralyzer needs a configured planner and a successful scrub to compact. If blocked, start a new session.",
+        );
+      }
+      return;
+    }
+    if (settings.enabled)
+      speculation.consider(ctx, settings, (signal) =>
+        captureGuard(pi, ctx, signal),
+      );
+  }
+
   registerRecallTool(pi, () => settings);
   registerCompactionChatLog(pi);
 
   pi.on("session_start", (_event, ctx) => {
     speculation.invalidate(false);
+    warned = false;
     loaded = loadExtensionSettings();
     settings = loaded.settings;
     restoreState(ctx, state);
     state.currentObjective = findCurrentObjective(
       ctx.sessionManager.getBranch(),
     );
-    if (settings.enabled) speculation.consider(ctx, settings);
+    consider(ctx);
     for (const warning of loaded.warnings) {
       if (ctx.hasUI) ctx.ui.notify(warning, "warning");
     }
@@ -76,24 +103,59 @@ export default function verbatimCompaction(pi: ExtensionAPI): void {
     if (typeof prompt === "string") {
       state.currentObjective = truncateObjective(prompt.trim());
     }
-    if (settings.enabled) speculation.consider(ctx, settings);
+    consider(ctx);
   });
 
   pi.on("turn_end", (_event, ctx) => {
-    if (settings.enabled) {
-      speculation.invalidate();
-      speculation.consider(ctx, settings);
-    } else {
-      speculation.invalidate(false);
-    }
+    speculation.invalidate(settings.enabled);
+    consider(ctx);
   });
 
   pi.on("session_before_compact", async (event, ctx) => {
-    if (!settings.enabled) return;
-    return handleCompaction(pi, event, ctx, settings, state, speculation);
+    // Pi treats a thrown hook or an undefined result as permission to summarize.
+    try {
+      const guard = captureGuard(pi, ctx, event.signal);
+      if (!permitsNative(guard)) speculation.invalidate(false);
+      if (guard.mode !== "blocked" && settings.enabled) {
+        const result = await handleCompaction(
+          pi,
+          event,
+          ctx,
+          settings,
+          state,
+          speculation,
+          guard,
+        );
+        if (result && guard.isCurrent()) return result;
+      }
+      if (permitsNative(guard)) return;
+    } catch {
+      // Even setup, logging and UI failures must not unlock Pi's native fallback.
+    }
+    if (!event.signal.aborted)
+      warn(
+        ctx,
+        "Compaction cancelled. Check Neuralyzer and the configured verbatim planner, or start a new session.",
+      );
+    return { cancel: true };
+  });
+
+  pi.on("session_before_tree", (event, ctx) => {
+    if (
+      !event.preparation.userWantsSummary ||
+      !event.preparation.entriesToSummarize.length
+    )
+      return;
+    if (permitsNative(captureGuard(pi, ctx, event.signal))) return;
+    warn(
+      ctx,
+      "Neuralyzer cannot protect Pi’s branch summary. Navigate again without summarizing.",
+    );
+    return { cancel: true };
   });
 
   pi.on("session_compact", (event) => {
+    warned = false;
     const details = event.compactionEntry.details;
     if (isVerbatimDetails(details)) {
       state.lastCompaction = details;
@@ -150,6 +212,14 @@ export default function verbatimCompaction(pi: ExtensionAPI): void {
   });
 }
 
+function warn(ctx: ExtensionContext, message: string) {
+  try {
+    ctx.ui.notify(message, "warning");
+  } catch {
+    // Notification failure must not prevent cancellation.
+  }
+}
+
 async function handleCompaction(
   pi: ExtensionAPI,
   event: SessionBeforeCompactEvent,
@@ -157,10 +227,12 @@ async function handleCompaction(
   settings: ExtensionSettings,
   state: RuntimeState,
   speculation: SpeculationController,
+  guard: Guard,
 ): Promise<SessionBeforeCompactResult | undefined> {
   const compactionEvent = event;
   const prepared = prepareCompaction(compactionEvent, settings);
   if (prepared === undefined) {
+    if (!permitsNative(guard)) throw new CompactionBlocked();
     state.counters.fallbacks += 1;
     appendCompactionLog(
       pi,
@@ -181,12 +253,14 @@ async function handleCompaction(
     if (speculative !== undefined) return speculative.result;
 
     const foreground = await runForegroundCompaction(
+      guard,
       compactionEvent,
       ctx,
       settings,
       (usage) => recordPlannerUsage(state, usage),
     );
     if (foreground === undefined) {
+      if (!permitsNative(guard)) throw new CompactionBlocked();
       state.counters.fallbacks += 1;
       const message = "planner ranges did not meet the retention target";
       notifyFallback(ctx, settings, message);
@@ -198,6 +272,7 @@ async function handleCompaction(
     if (compactionEvent.signal.aborted) {
       return { cancel: true };
     }
+    if (!permitsNative(guard)) throw error;
     state.counters.fallbacks += 1;
     const message = plannerErrorMessage(error);
     notifyFallback(ctx, settings, message);

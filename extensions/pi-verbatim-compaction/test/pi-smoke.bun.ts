@@ -168,6 +168,8 @@ test("Pi SDK persists and resumes an extension-provided verbatim compaction", as
     sessionManager.appendMessage(
       assistant("follow-up result\n" + "new-output\n".repeat(600)),
     );
+    // dispose() revokes the previous ExtensionAPI, including getCommands().
+    await resourceLoader.reload();
     const resumed = await createAgentSession({
       cwd,
       agentDir,

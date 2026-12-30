@@ -19,6 +19,7 @@ const expected = [
   "src/decision-planner.ts",
   "src/extension.ts",
   "src/planner.ts",
+  "src/privacy.ts",
   "src/ranges.ts",
   "src/recall.ts",
   "src/settings.ts",

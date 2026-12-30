@@ -93,6 +93,7 @@ export async function runPlanner(
   signal: AbortSignal,
   onResponse?: (usage: Usage) => void,
   selected = resolvePlannerModel(ctx),
+  protectedRun = false,
 ): Promise<PlannerResult> {
   if (selected.kind === "classifier") {
     return runDecisionPlanner(
@@ -102,6 +103,7 @@ export async function runPlanner(
       ctx,
       signal,
       onResponse,
+      protectedRun,
     );
   }
   const model = selected.model;
@@ -151,7 +153,15 @@ export async function runPlanner(
           ],
           ...(usePlanTool ? { tools: [PLAN_TOOL] } : {}),
         },
-        completionOptions(request.signal, settings, maxTokens, usePlanTool),
+        {
+          ...completionOptions(
+            request.signal,
+            settings,
+            maxTokens,
+            usePlanTool,
+          ),
+          ...(protectedRun ? { maxRetries: 0 } : {}),
+        },
       )
       .then((completed) => {
         onResponse?.(completed.usage);
@@ -318,8 +328,12 @@ export async function runPlanner(
 }
 
 export type PlannerModel =
-  | { kind: "chat"; model: Model<any> }
-  | { kind: "classifier"; model: ClassifierModel<ClassifierApi> };
+  | { kind: "chat"; model: Model<any>; configured?: string }
+  | {
+      kind: "classifier";
+      model: ClassifierModel<ClassifierApi>;
+      configured?: string;
+    };
 
 export function resolvePlannerModel(
   ctx: Pick<ExtensionContext, "model" | "modelRegistry">,
@@ -334,7 +348,7 @@ export function resolvePlannerModel(
     const id = candidate.model.slice(separator + 1);
     const model = ctx.modelRegistry.find(provider, id);
     if (model !== undefined && ctx.modelRegistry.hasConfiguredAuth(model)) {
-      return { kind: "chat", model };
+      return { kind: "chat", model, configured: candidate.model };
     }
     const classifier = ctx.modelRegistry.findOfType?.(
       "classifier",
@@ -342,7 +356,11 @@ export function resolvePlannerModel(
       id,
     );
     if (classifier !== undefined)
-      return { kind: "classifier", model: classifier };
+      return {
+        kind: "classifier",
+        model: classifier,
+        configured: candidate.model,
+      };
   }
   if (ctx.model === undefined) {
     throw new PlannerFailure(

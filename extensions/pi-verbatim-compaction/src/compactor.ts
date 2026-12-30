@@ -6,7 +6,8 @@ import type {
   SessionBeforeCompactEvent,
   SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { PlannerFailure, runPlanner } from "./planner.ts";
+import { PlannerFailure } from "./planner.ts";
+import { guardedPlanner, type Guard } from "./privacy.ts";
 import { applyCompaction, selectRangesForRetention } from "./ranges.ts";
 import {
   buildTranscript,
@@ -84,6 +85,7 @@ export function prepareCompaction(
 }
 
 export async function runForegroundCompaction(
+  guard: Guard,
   event: SessionBeforeCompactEvent,
   ctx: ExtensionContext,
   settings: ExtensionSettings,
@@ -91,7 +93,8 @@ export async function runForegroundCompaction(
 ): Promise<CompactionAttempt | undefined> {
   const prepared = prepareCompaction(event, settings);
   if (prepared === undefined) return undefined;
-  const planner = await runPlanner(
+  const planner = await guardedPlanner(
+    guard,
     {
       transcript: prepared.transcript,
       objective: prepared.objective,
@@ -100,7 +103,6 @@ export async function runForegroundCompaction(
     },
     settings.planner,
     ctx,
-    event.signal,
     onPlannerResponse,
   );
   const attempt = createCompactionFromPlan(
