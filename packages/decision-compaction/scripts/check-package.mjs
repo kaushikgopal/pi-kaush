@@ -9,13 +9,15 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
 const repositoryDirectory = resolve(packageDirectory, "../..");
 const libraryName = "@pi-kaush/decision-compaction";
+const neuralyzerName = "@pi-kaush/pi-neuralyzer";
 const consumers = ["pi-btw", "pi-verbatim-compaction"];
 
 execFileSync("npm", ["run", "build", "--workspace", libraryName], {
@@ -98,6 +100,30 @@ try {
     await pack(join(repositoryDirectory, "extensions", "pi-model-profiles")),
     await pack(join(repositoryDirectory, "node_modules", "yaml")),
   ];
+  const neuralyzerConsumers = extensions.filter(
+    ({ manifest }) => manifest.dependencies?.[neuralyzerName],
+  );
+  if (neuralyzerConsumers.length > 0) {
+    // Pack the copy a declaring consumer resolves, as Node would at runtime.
+    const neuralyzerManifest = neuralyzerConsumers
+      .map(({ manifest }) => {
+        try {
+          return createRequire(
+            join(
+              repositoryDirectory,
+              "extensions",
+              manifest.name.replace("@pi-kaush/", ""),
+              "package.json",
+            ),
+          ).resolve(`${neuralyzerName}/package.json`);
+        } catch {
+          return undefined;
+        }
+      })
+      .find(Boolean);
+    assert.ok(neuralyzerManifest, `${neuralyzerName} is not installed.`);
+    supporting.push(await pack(dirname(neuralyzerManifest)));
+  }
   await writeFile(
     join(projectDirectory, "package.json"),
     JSON.stringify({
@@ -149,6 +175,13 @@ try {
     projectDirectory,
     env,
   );
+  if (neuralyzerConsumers.length > 0) {
+    runNpm(
+      ["ls", neuralyzerName, "--all", "--json", "--omit=peer"],
+      projectDirectory,
+      env,
+    );
+  }
   const expectedEntry = await realpath(join(installedLibrary, "dist/index.js"));
   for (const extension of extensions) {
     const directory = join(
@@ -180,6 +213,29 @@ try {
       expectedEntry,
       `${manifest.name} must resolve the packed library.`,
     );
+    if (manifest.dependencies?.[neuralyzerName]) {
+      const guard = `${neuralyzerName}/guard`;
+      await writeFile(
+        probe,
+        `import { createRequire } from "node:module";\nimport { guardV1 } from ${JSON.stringify(guard)};\nconst require = createRequire(import.meta.url);\nif (typeof guardV1 !== "function" || typeof require(${JSON.stringify(guard)}).guardV1 !== "function") throw new Error("guardV1 must be a function in ESM and require");\nprocess.stdout.write(JSON.stringify([import.meta.resolve(${JSON.stringify(guard)}), require.resolve(${JSON.stringify(guard)})]));\n`,
+      );
+      const [esmEntry, requireEntry] = JSON.parse(
+        execFileSync(process.execPath, [probe], {
+          cwd: projectDirectory,
+          encoding: "utf8",
+          timeout: 60_000,
+        }),
+      );
+      const installedNeuralyzer = await realpath(
+        join(projectDirectory, "node_modules", neuralyzerName),
+      );
+      for (const entry of [fileURLToPath(esmEntry), requireEntry]) {
+        assert.ok(
+          (await realpath(entry)).startsWith(`${installedNeuralyzer}${sep}`),
+          `${manifest.name} must resolve the packed neuralyzer guard.`,
+        );
+      }
+    }
   }
   console.log(
     `Verified ${library.metadata.filename} and both consumer tarballs outside the workspace.`,
