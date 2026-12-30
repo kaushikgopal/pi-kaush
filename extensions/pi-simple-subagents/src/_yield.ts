@@ -162,7 +162,9 @@ export function registerSubagentYield(
     }),
     async execute(_toolCallId, params) {
       const details: SubagentYieldDetails = {
-        status: params.status,
+        // SAFETY: Pi 1.12's StringEnum returns a pi-schema Schema rather than
+        // a TypeBox TUnsafe, so TypeBox infers unknown; runtime validation enforces the enum.
+        status: params.status as SubagentYieldStatus,
         result: params.result,
         ...(params.artifacts ? { artifacts: params.artifacts } : {}),
       };

@@ -1164,6 +1164,130 @@ describe("managed child extension events", () => {
       invoke("session_shutdown", { reason: "reload" });
     }
   });
+
+  test("Pi 1.12 custom-message before_agent_start does not crash or falsely claim a pending assignment", () => {
+    const dir = fs.mkdtempSync(path.join(tmpdir(), "managed-child-custom-"));
+    roots.push(dir);
+    const paths = managedPaths(dir);
+    writeInboxMessage(paths.inbox, {
+      kind: "assignment",
+      seq: 1,
+      id: "m1",
+      assignmentId: "a1",
+      delivery: "followUp",
+      text: "do work",
+      createdAt: 1,
+    });
+    writeJsonAtomic(paths.activation, { bootId: "boot-1" });
+    const env = encodeManagedBootEnv({
+      dir,
+      bootId: "boot-1",
+      expectedSessionId: "s-1",
+      resumeFloorSeq: 0,
+      controlFloorSeq: 0,
+      freshAttempt: false,
+      holdOnInitialModelError: false,
+      limits: { maxRuntimeMs: 0, maxInactivityMs: 0 },
+    });
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const sent: string[] = [];
+    const pi = {
+      registerTool() {},
+      sendUserMessage(text: string) {
+        sent.push(text);
+      },
+      on(event: string, handler: (...args: unknown[]) => unknown) {
+        handlers.set(event, handler);
+        return () => {};
+      },
+    } as unknown as ExtensionAPI;
+    managedChildExtension(pi);
+
+    const invoke = (event: string, ...args: unknown[]) =>
+      handlers.get(event)?.(...args);
+    let idle = true;
+    const ctx = {
+      isIdle: () => idle,
+      abort() {},
+      shutdown() {},
+      hasPendingMessages: () => false,
+      sessionManager: {
+        getSessionId: () => "s-1",
+        getSessionFile: () => undefined,
+      },
+    } as unknown as ExtensionContext;
+
+    try {
+      invoke("session_start", { type: "session_start" }, ctx);
+      expect(sent).toHaveLength(1);
+      const prompt = sent[0]!;
+      // Echo while idle puts delivery in echoedIdle; a custom-message run must
+      // neither throw on missing prompt nor claim the pending assignment.
+      invoke("input", { text: prompt, source: "extension" });
+      idle = false;
+      expect(() =>
+        invoke("before_agent_start", {
+          type: "before_agent_start",
+          messageType: "custom",
+          message: {
+            role: "custom",
+            customType: "ext",
+            content: "background notice",
+            display: false,
+            timestamp: 1,
+          },
+        }),
+      ).not.toThrow();
+      expect(
+        readChildStatus(paths.status)?.assignments.find((a) => a.id === "a1")
+          ?.state,
+      ).toBe("delivering");
+
+      // The real Pi 1.12 user run still claims and finishes the assignment.
+      invoke("before_agent_start", {
+        type: "before_agent_start",
+        messageType: "user",
+        prompt,
+      });
+      invoke("message_start", { message: userMessage(prompt) });
+      invoke("message_end", {
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "finished" }],
+          stopReason: "stop",
+        },
+      });
+      idle = true;
+      invoke("agent_settled", { type: "agent_settled" });
+
+      expect(readArchivedAssignment(dir, "s-1", "a1")).toMatchObject({
+        state: "completed",
+        outcome: { source: "assistant", result: "finished" },
+      });
+
+      // While idle, a custom-message run marks the worker busy until settled.
+      idle = false;
+      invoke("before_agent_start", {
+        type: "before_agent_start",
+        messageType: "custom",
+        message: {
+          role: "custom",
+          customType: "ext",
+          content: "idle notice",
+          display: false,
+          timestamp: 2,
+        },
+      });
+      expect(readChildStatus(paths.status)?.state).toBe("busy");
+      idle = true;
+      invoke("agent_settled", { type: "agent_settled" });
+      expect(readChildStatus(paths.status)?.state).toBe("idle");
+    } finally {
+      invoke("session_shutdown", { reason: "reload" });
+    }
+  });
 });
 
 describe("managed child bridge environment", () => {

@@ -92,6 +92,7 @@ import {
 import {
   renderSubagentCall,
   renderSubagentResult,
+  type SubagentCallArgs,
   type SubagentDetails,
   type SubagentRenderState,
 } from "./_render.ts";
@@ -935,7 +936,9 @@ function createSubagentTool(
     },
 
     renderCall(args, theme, context) {
-      return renderSubagentCall(args, theme, context);
+      // SAFETY: Pi 1.12's StringEnum returns a pi-schema Schema rather than a
+      // TypeBox TUnsafe, so TypeBox infers enum fields as unknown; runtime values are strings.
+      return renderSubagentCall(args as SubagentCallArgs, theme, context);
     },
 
     renderResult(result, options, theme) {

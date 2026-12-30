@@ -827,13 +827,13 @@ describe("managed report formatting", () => {
       fg: (_color: string, text: string) => text,
       bold: (text: string) => text,
     } as unknown as Theme;
-    expect(
-      render(message, { expanded: false, outputPad: 0 }, theme)?.render(240),
-    ).toEqual([]);
+    // SAFETY: the renderer only reads `expanded`; Pi 1.12 adds keybinding hints
+    // that Pi 1.0's MessageRenderOptions does not declare.
+    const renderOpts = (expanded: boolean) =>
+      ({ expanded, outputPad: 0 }) as Parameters<typeof render>[1];
+    expect(render(message, renderOpts(false), theme)?.render(240)).toEqual([]);
     const expanded =
-      render(message, { expanded: true, outputPad: 0 }, theme)
-        ?.render(240)
-        .join("\n") ?? "";
+      render(message, renderOpts(true), theme)?.render(240).join("\n") ?? "";
     expect(expanded).toContain("mw-aaaaaa · a-1 · completed");
     expect(expanded).toContain("Task: task for a-1");
     expect(expanded).toContain("result for a-1");
@@ -860,7 +860,7 @@ describe("managed report formatting", () => {
     const expand = (details: unknown) =>
       render(
         { ...message, details } as never,
-        { expanded: true, outputPad: 0 },
+        { expanded: true, outputPad: 0 } as Parameters<typeof render>[1],
         theme,
       )
         ?.render(240)

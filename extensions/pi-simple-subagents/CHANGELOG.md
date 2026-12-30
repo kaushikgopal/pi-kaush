@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Handle Pi 1.12 extension custom-message `before_agent_start` events in managed
+  workers without throwing on the missing `prompt` or falsely claiming pending
+  assignments.
+
 - Fall back to the next profile candidate mid-run. When a model turn fails and
   Pi stops retrying it, for example on a usage limit, a child switches its own
   session to the next candidate and continues the task instead of failing.

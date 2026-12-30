@@ -354,18 +354,21 @@ export class ManagedChildBridge {
     );
   }
 
-  /** `before_agent_start`: Pi passed validation and is starting a run for this prompt. */
-  onBeforeAgentStart(prompt: string): void {
+  /** `before_agent_start`: Pi passed validation and is starting a run. */
+  onBeforeAgentStart(prompt: string | undefined): void {
     const ctx = this.attachedContext();
     if (!ctx) return;
-    const started = this.delivery.claimRunStart(prompt);
-    if (started !== undefined) {
-      this.startPrompt(started);
-      return;
+    if (prompt !== undefined) {
+      const started = this.delivery.claimRunStart(prompt);
+      if (started !== undefined) {
+        this.startPrompt(started);
+        return;
+      }
+      if (this.observeSteers(prompt)) return;
+      if (this.abortIfExpired(prompt, ctx)) return;
     }
-    if (this.observeSteers(prompt)) return;
-    if (this.abortIfExpired(prompt, ctx)) return;
-    // A person typing in the native TUI: hold parent work until the run settles.
+    // A person typing in the native TUI or an extension custom-message run:
+    // hold parent work until the run settles.
     if (!this.ledger.activeId && this.status.state === "idle") {
       this.status.state = "busy";
       this.flush();
@@ -934,6 +937,17 @@ function bridgeContext(ctx: ExtensionContext): BridgeContext {
   };
 }
 
+/**
+ * The prompt of a run started by a user or `sendUserMessage`, or undefined for
+ * an extension custom-message run. Read structurally so it works with Pi 1.0's
+ * event type and 1.12's union.
+ */
+function userPromptFromEvent(event: unknown): string | undefined {
+  const e = event as { messageType?: unknown; prompt?: unknown };
+  if (e.messageType !== undefined && e.messageType !== "user") return undefined;
+  return typeof e.prompt === "string" ? e.prompt : undefined;
+}
+
 const SESSION_LOCKED_MESSAGE =
   "This managed worker is bound to one session. Stop it from the parent instead of switching or forking sessions.";
 
@@ -965,7 +979,7 @@ export default function managedChildExtension(pi: ExtensionAPI): void {
     return { action: "continue" };
   });
   pi.on("before_agent_start", (event) => {
-    bridge.onBeforeAgentStart(event.prompt);
+    bridge.onBeforeAgentStart(userPromptFromEvent(event));
   });
   pi.on("agent_start", () => bridge.onActivity());
   pi.on("message_start", (event) => bridge.onMessageStart(event.message));
