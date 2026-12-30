@@ -50,8 +50,7 @@ When the `pi-neuralyzer` extension is on for the session (`/neuralyzer`, or lock
 - The prompt is scrubbed by Neuralyzer first. Only the scrubbed text goes out, and only to the model you listed. There's no automatic choice.
 - If the scrub fails or is incomplete, nothing is sent and the session stays unnamed. The prompt is never sent raw and never retried.
 - If the listed model fails, the name is made from the scrubbed words. Placeholders such as `[EMAIL_1]` are removed from every name.
-- With no entry, naming stays local and nothing is scrubbed or sent.
-- An installed `pi-neuralyzer` too old to offer the guard blocks every request, so naming stays local.
+- Names come only from scrubbed text. With no entry, for prompts from history or inside a vault, or when an installed `pi-neuralyzer` is too old to offer the guard, nothing is sent and the session stays unnamed, so no raw words reach the title.
 
 With Neuralyzer off or not installed, naming works as described above.
 

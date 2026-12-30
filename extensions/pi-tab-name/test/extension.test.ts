@@ -587,14 +587,16 @@ for (const mode of ["on", "locked"] as const) {
   });
 }
 
-test("with Neuralyzer on and no listed model, nothing is scrubbed or sent", async () => {
-  const t = setup({ neuralyzer: "on", chat: { [FLASH_LITE]: "unused" } });
-  await t.emit("session_start");
-  await t.prompt(IDENTIFIED);
-  expect(t.scrubbed).toEqual([]);
-  expect(t.sent).toEqual([]);
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("email postgres lock");
-});
+for (const mode of ["on", "locked"] as const) {
+  test(`with Neuralyzer ${mode} and no listed model, the session stays unnamed`, async () => {
+    const t = setup({ neuralyzer: mode, chat: { [FLASH_LITE]: "unused" } });
+    await t.emit("session_start");
+    await t.prompt(IDENTIFIED);
+    expect(t.scrubbed).toEqual([]);
+    expect(t.sent).toEqual([]);
+    expect(t.pi.setSessionName).not.toHaveBeenCalled();
+  });
+}
 
 test("with Neuralyzer on, a failed scrub leaves the session unnamed", async () => {
   optIn(FLASH_LITE);
@@ -658,7 +660,7 @@ test("an installed Neuralyzer without the guard blocks every request", async () 
   await t.emit("session_start");
   await t.prompt(IDENTIFIED);
   expect(t.sent).toEqual([]);
-  expect(t.pi.setSessionName).toHaveBeenCalledWith("email postgres lock");
+  expect(t.pi.setSessionName).not.toHaveBeenCalled();
 });
 
 test("with Neuralyzer off, the listed model gets the prompt as typed", async () => {
@@ -684,4 +686,77 @@ test("with Neuralyzer on, history and the vault never leave", async () => {
   await resumed.prompt("now check the replica");
   expect(resumed.sent).toEqual([]);
   expect(resumed.scrubbed).toEqual([]);
+  expect(resumed.pi.setSessionName).not.toHaveBeenCalled();
+
+  const vault = mkdtempSync(join(tmpdir(), "vault-"));
+  mkdirSync(join(vault, ".obsidian"));
+  const inVault = setup({
+    neuralyzer: "on",
+    cwd: vault,
+    chat: { [FLASH_LITE]: "unused" },
+  });
+  await inVault.emit("session_start");
+  await inVault.prompt(IDENTIFIED);
+  expect(inVault.sent).toEqual([]);
+  expect(inVault.pi.setSessionName).not.toHaveBeenCalled();
+});
+
+// Synthetic sensitive terms that a scrubber masks and a title must never show.
+const SENSITIVE = "ask Priya Raman in Fremont about the postgres lock";
+const maskPeople = (texts: string[]) =>
+  texts.map((x) =>
+    x
+      .replace("Priya", "[PERSON_1]")
+      .replace("Raman", "[PERSON_2]")
+      .replace("Fremont", "[CITY_1]"),
+  );
+const titles = (t: ReturnType<typeof setup>) =>
+  t.pi.setSessionName.mock.calls
+    .map(([n]) => n)
+    .join(" ")
+    .toLowerCase();
+
+test("protected titles never contain scrubbed-away terms, from any path", async () => {
+  optIn(FLASH_LITE);
+  const cases = [
+    // The model echoes placeholders back.
+    setup({
+      neuralyzer: "on",
+      scrub: maskPeople,
+      chat: { [FLASH_LITE]: "[PERSON_1] Postgres Lock" },
+    }),
+    // The model fails, so the name comes from scrubbed words.
+    setup({
+      neuralyzer: "locked",
+      scrub: maskPeople,
+      chat: { [FLASH_LITE]: "error" },
+    }),
+    // The scrub fails.
+    setup({
+      neuralyzer: "on",
+      scrub: () => {
+        throw new Error("down");
+      },
+      chat: { [FLASH_LITE]: "unused" },
+    }),
+    // Blocked: an old extension without the guard.
+    setup({ neuralyzer: "stale-extension", chat: { [FLASH_LITE]: "unused" } }),
+  ];
+  for (const t of cases) {
+    await t.emit("session_start");
+    await t.prompt(SENSITIVE);
+    for (const term of ["priya", "raman", "fremont", "[person", "[city"]) {
+      expect(titles(t)).not.toContain(term);
+    }
+    expect(t.sent.join(" ")).not.toMatch(/Priya|Raman|Fremont/);
+  }
+  expect(titles(cases[0]!)).toBe("postgres lock");
+  expect(titles(cases[1]!)).toBe("ask postgres lock");
+});
+
+test("with Neuralyzer off the local name keeps today's behaviour", async () => {
+  const t = setup({ neuralyzer: "off" });
+  await t.emit("session_start");
+  await t.prompt(SENSITIVE);
+  expect(t.pi.setSessionName).toHaveBeenCalledWith("ask priya raman");
 });

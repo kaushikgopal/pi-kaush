@@ -15,8 +15,10 @@
  *
  * Neuralyzer: when pi-neuralyzer is on or locked for this session, a request
  * goes only to the explicitly listed model, carrying only the prompt as
- * Neuralyzer scrubbed it. If the scrub can't happen, the session stays
- * unnamed. Never raw, never retried. Off or not installed: as above.
+ * Neuralyzer scrubbed it, and any name comes only from scrubbed text. With
+ * no entry, from history or the vault, when blocked, or when the scrub
+ * fails, the session stays unnamed. Never raw, never retried. Off or not
+ * installed: as above.
  */
 
 import { existsSync, realpathSync } from "node:fs";
@@ -146,8 +148,9 @@ export default function tabName(pi: ExtensionAPI) {
         : undefined;
       name = asked ?? localName(words);
     } else if (!remote || guard.mode === "blocked") {
-      // Protected but nothing may leave: the name stays on the machine.
-      name = localName(words);
+      // Protected, but there is no scrubbed text to name from: a name made
+      // from the raw prompt could show names or places on screen.
+      return;
     } else {
       const outcome = await withTimeout(
         (s) => askScrubbed(ctx, guard, remote, request!, s),

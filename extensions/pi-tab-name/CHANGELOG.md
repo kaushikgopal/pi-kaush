@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- When `pi-neuralyzer` is on or locked for the session, send only through its guard: the prompt is scrubbed first, goes only to the explicitly listed model, and the session stays unnamed if scrubbing fails. Placeholders are removed from names. Requires `@pi-kaush/pi-neuralyzer` 0.2.
+- When `pi-neuralyzer` is on or locked for the session, send only through its guard: the prompt is scrubbed first, goes only to the explicitly listed model, and the session stays unnamed if scrubbing fails. Names come only from scrubbed text; otherwise the session stays unnamed. Placeholders are removed from names. Requires `@pi-kaush/pi-neuralyzer` 0.2.
 - **Breaking:** Name sessions on the machine by default; nothing is sent anywhere. Remote naming is opt-in: only the first usable model listed under `extensions.pi-tab-name` in `~/.pi/agent/profiles.yaml` is asked, once, and it receives the prompt as typed, up to 500 characters. The built-in model order and fallback across providers are gone.
 - Scrub prompts before picking keywords: cut inline code, links of any scheme, emails, @handles and paths; drop anything containing a digit and tokens over 24 characters.
 - Name from history, and inside Obsidian vaults, locally only.
