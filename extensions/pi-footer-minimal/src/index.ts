@@ -425,6 +425,16 @@ function layoutMainLine(
   }
   const agentPrefix =
     !compact && model.activeAgent ? model.activeAgent + dimSeparator : "";
+  const agentIcon = model.activeAgent?.match(
+    /^(?:\x1b\[[0-?]*[ -/]*[@-~])*([^\s\x1b]+)\s/u,
+  );
+  const agentIconPrefix =
+    agentIcon &&
+    /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(
+      agentIcon[1]!,
+    )
+      ? agentIcon[0].trimEnd() + "\x1b[0m" + dimSeparator
+      : "";
 
   // Right-side model detail, most to least: provider and full thinking level,
   // provider and short level, full model name, then the short model name.
@@ -455,6 +465,9 @@ function layoutMainLine(
     compact
       ? [
           // Compact frees the left side; don't spend it re-adding the provider.
+          [folder, agentIconPrefix, fullName],
+          [folder, agentIconPrefix, shortName],
+          ["", agentIconPrefix, shortName],
           [folder, "", fullName],
           [folder, "", shortName],
           ["", "", shortName],
@@ -465,6 +478,9 @@ function layoutMainLine(
           [leftFull, agentPrefix, fullName],
           [leftFlat, agentPrefix, fullName],
           [leftFlatNoCost, agentPrefix, fullName],
+          [leftFlatNoCost, agentIconPrefix, fullName],
+          [leftNoSession, agentIconPrefix, fullName],
+          [leftNoBranch, agentIconPrefix, fullName],
           [leftFlatNoCost, "", fullName],
           [leftNoSession, "", fullName],
           [leftNoBranch, "", fullName],

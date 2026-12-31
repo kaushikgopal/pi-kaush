@@ -394,6 +394,21 @@ describe("narrow footer degradation", () => {
     expect(plain(mainLine(footer, 16)).trim()).toBe("Custom…• med");
   });
 
+  test("shortens an active agent to its emoji before dropping it", () => {
+    const footer = createHarness({
+      statuses: new Map([["active-agent", "\x1b[1m\x1b[33m🧑‍💻 coder\x1b[0m"]]),
+    }).start();
+
+    expect(plain(mainLine(footer, 120))).toContain(
+      "🧑‍💻 coder • provider • model",
+    );
+    expect(plain(mainLine(footer, 40))).toContain("🧑‍💻• model");
+    expect(plain(mainLine(footer, 40))).not.toContain("coder");
+    expect(plain(mainLine(footer, 11)).trim()).toBe("model");
+    for (let width = 1; width <= 120; width++)
+      expect(visibleWidth(mainLine(footer, width))).toBeLessThanOrEqual(width);
+  });
+
   test("drops the active agent before clipping the model", () => {
     const harness = createHarness({
       statuses: new Map([["active-agent", "Working…"]]),
