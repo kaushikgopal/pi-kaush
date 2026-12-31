@@ -395,6 +395,106 @@ describe("native transcript adapters", () => {
     expect(user.render(20)).toEqual(native);
   });
 
+  test("draws pi-neuralyzer's mark in the top-right corner of a masked prompt", () => {
+    const key = Symbol.for("@pi-kaush/pi-neuralyzer/prompt-marks.v1");
+    const runtime = globalThis as Record<symbol, unknown>;
+    const previous = runtime[key];
+    const marks = {
+      version: 1,
+      masked: new Map<string, string>(),
+      expanded: new Set<string>(),
+    } as {
+      version: 1;
+      masked: Map<string, string>;
+      expanded: Set<string>;
+      layout?: string;
+    };
+    runtime[key] = marks;
+    try {
+      let toolsExpanded = false;
+      const harness = createHarness();
+      (
+        harness.context.ui as { getToolsExpanded?: () => boolean }
+      ).getToolsExpanded = () => toolsExpanded;
+      activeHarnesses.push(harness);
+      harness.fire("session_start");
+      expect(marks.layout).toBe("pi-content-layout");
+
+      const user = new UserMessageComponent("Email PRIVATE");
+      const plain = user.render(30);
+      expect(stripControls(plain[0] ?? "")).toBe(`  ▎${" ".repeat(27)}`);
+
+      // Neuralyzer marks the prompt after Pi already rendered it once.
+      marks.masked.set("Email PRIVATE", "Email [PERSON_1]");
+      const marked = user.render(30);
+      expect(marked).not.toBe(plain);
+      expect(stripControls(marked[0] ?? "")).toBe(
+        `  ▎${" ".repeat(24)}🛡\uFE0E  `,
+      );
+      expect(marked.every((line) => visibleWidth(line) === 30)).toBe(true);
+      // Dim glyph on the prompt surface, never the terminal background.
+      expect(marked[0]).toContain(`\x1b[90m🛡\uFE0E\x1b[39m`);
+      expect(marked[0]).toContain(SURFACE_BG);
+      expect(marked.slice(1)).toEqual(plain.slice(1));
+      expect(user.render(30)).toBe(marked);
+
+      // A left click opens the masked text inside the shell; another closes it.
+      const click = {
+        type: "click",
+        button: "left",
+        x: 4,
+        y: 1,
+        width: 30,
+        height: 3,
+      };
+      const handle = (user as unknown as { handleMouse(e: unknown): unknown })
+        .handleMouse;
+      expect(handle.call(user, click)).toEqual({ handled: true });
+      const open = user.render(30);
+      expect(open.map(stripControls)).toEqual([
+        `  ▎${" ".repeat(24)}🛡\uFE0E  `,
+        "  ▎  Email PRIVATE            ",
+        `  ▎${" ".repeat(27)}`,
+        "  ▎  ⌁ sent as Email          ",
+        "  ▎            [PERSON_1]     ",
+        `  ▎${" ".repeat(27)}`,
+      ]);
+      expect(open.every((line) => visibleWidth(line) === 30)).toBe(true);
+      expect(open[3]).toContain(SURFACE_BG);
+      expect(open.at(-1)?.startsWith("\x1b]133;B\x07\x1b]133;C\x07")).toBe(
+        true,
+      );
+      expect(handle.call(user, { ...click, type: "press" })).not.toEqual({
+        handled: true,
+      });
+      handle.call(user, click);
+      expect(user.render(30)).toEqual(marked);
+
+      // Pi's expand toggle (ctrl+o) opens every masked prompt.
+      toolsExpanded = true;
+      expect(user.render(30).map(stripControls)).toEqual(
+        open.map(stripControls),
+      );
+      toolsExpanded = false;
+
+      // Prompts Neuralyzer did not mask stay untouched.
+      const other = new UserMessageComponent("Unmasked");
+      expect(stripControls(other.render(30)[0] ?? "")).not.toContain("🛡");
+
+      harness.fire("session_shutdown");
+      activeHarnesses.pop();
+      expect(marks.layout).toBeUndefined();
+      expect(
+        Object.prototype.hasOwnProperty.call(
+          UserMessageComponent.prototype,
+          "handleMouse",
+        ),
+      ).toBe(false);
+    } finally {
+      runtime[key] = previous;
+    }
+  });
+
   test("refreshes an existing submitted prompt after rail-only and background-only theme switches", () => {
     let borderAccent = "\x1b[38;2;255;0;0m";
     let surfaceBg = SURFACE_BG;

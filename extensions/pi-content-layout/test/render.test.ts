@@ -118,6 +118,30 @@ describe("submitted user block", () => {
     expect(stLine).toContain("\x1b[31mhello\x1b[39m");
   });
 
+  test("puts a mark only on a blank top row and never over prompt text", () => {
+    const mark = theme.fg("dim", "🛡\uFE0E");
+    const blank = `\x1b[45m${" ".repeat(15)}\x1b[49m`;
+    const [top, text] = renderSubmittedUserLines(
+      [blank, `\x1b[45m hello${" ".repeat(10)}\x1b[49m`],
+      20,
+      theme,
+      undefined,
+      undefined,
+      mark,
+    );
+    expect(stripControls(top ?? "")).toBe(`  ▎${" ".repeat(14)}🛡\uFE0E  `);
+    expect(stripControls(text ?? "")).toBe("  ▎  hello          ");
+    const [busy] = renderSubmittedUserLines(
+      [`\x1b[45m${"a".repeat(15)}\x1b[49m`],
+      20,
+      theme,
+      undefined,
+      undefined,
+      mark,
+    );
+    expect(stripControls(busy ?? "")).toBe(`  ▎ ${"a".repeat(12)}    `);
+  });
+
   test("pads the submitted box one column left of the text, two columns right", () => {
     // Native line fills its width with visible text, so the geometry is
     // explicit: content stops two columns before the right edge of the box,

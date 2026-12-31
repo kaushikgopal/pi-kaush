@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show pi-neuralyzer's mark on submitted prompts it masked: a dim `🛡︎` in the shell's top-right corner. Click the prompt, or press Pi's expand toggle (ctrl+o), to show the masked text the provider received inside the shell. Neuralyzer drops its own fallback line while this package draws the mark.
+
 - Restore the blank separator line above the `intercom_message` frame when
   the chat-container hook swaps in this package's box: the swap bypassed
   Pi's leading `Spacer(1)`, so the frame butted against the entry above

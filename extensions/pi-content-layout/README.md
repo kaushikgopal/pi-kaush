@@ -53,6 +53,20 @@ Pi's model-switch and idle-gap labels, token counts, warning color, and notice
 thresholds remain unchanged. The cost is still Pi's estimate; only the `~` is
 hidden. No cache detection or billing logic is replaced.
 
+## Neuralyzer mark
+
+With [pi-neuralyzer](https://github.com/k4ush/neuralyzer) installed, a submitted prompt that went out masked gets a dim `🛡︎` in its top-right corner. Click the prompt, or press ctrl+o, to see what the provider received:
+
+```text
+  ▎                                          🛡︎
+  ▎  Email jane@example.org about lunch
+  ▎
+  ▎  ⌁ sent as Email [EMAIL_1] about lunch
+  ▎
+```
+
+The two packages share one in-memory record keyed by prompt text. Without this package, Neuralyzer shows its own one-line mark under the prompt.
+
 ## Queued steering previews
 
 Pi renders queued `Steering:` messages in the native `dim` color. This package

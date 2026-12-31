@@ -32,6 +32,7 @@ import {
   contentInset,
   insetLines,
   PROMPT_RAIL,
+  maskedPromptLines,
   renderSubmittedUserLines,
   type RenderColors,
   type RenderMemo,
@@ -175,7 +176,9 @@ function installRenderPatch(
           }
           if (
             entry.colors?.rail !== colors?.rail ||
-            entry.colors?.surfaceBg !== colors?.surfaceBg
+            entry.colors?.surfaceBg !== colors?.surfaceBg ||
+            entry.colors?.mark !== colors?.mark ||
+            entry.colors?.detail !== colors?.detail
           ) {
             return undefined;
           }
@@ -492,6 +495,45 @@ function systemContainerDecorator(
   }
 }
 
+// pi-neuralyzer publishes which submitted prompts went out masked: `masked` maps
+// the prompt text Pi renders to the text the provider received, and `expanded`
+// holds prompts opened by a click. This package draws the mark in the prompt
+// shell's corner and, when opened or under Pi's expand toggle (ctrl+o), the
+// masked text inside the shell. It claims `layout` so Neuralyzer drops its own
+// fallback line under the prompt.
+type PromptMarks = {
+  version: 1;
+  masked: Map<string, string>;
+  expanded: Set<string>;
+  layout?: string;
+};
+const PROMPT_MARKS = Symbol.for("@pi-kaush/pi-neuralyzer/prompt-marks.v1");
+const MARK_GLYPH = "🛡\uFE0E"; // text presentation, so the dim color applies
+const USER_MOUSE_PATCH = Symbol.for("kg.pi.contentLayout.userMouse.v1");
+
+function promptMarks(): PromptMarks {
+  const runtime = globalThis as typeof globalThis & {
+    [PROMPT_MARKS]?: PromptMarks;
+  };
+  return (runtime[PROMPT_MARKS] ??= {
+    version: 1,
+    masked: new Map(),
+    expanded: new Set(),
+  });
+}
+
+function maskedPrompt(
+  row: unknown,
+): { text: string; masked: string } | undefined {
+  const marks = promptMarks();
+  const text = (row as { text?: unknown }).text;
+  if (marks.version !== 1 || typeof text !== "string") return undefined;
+  const masked = marks.masked.get(text);
+  return masked === undefined ? undefined : { text, masked };
+}
+
+let toolsExpanded: () => boolean = () => false;
+
 function userDecorator(
   original: RenderPatchState["originalRender"],
   row: RenderRow,
@@ -516,7 +558,59 @@ function userDecorator(
   ) {
     return original.call(row, width);
   }
-  return renderSubmittedUserLines(lines, width, theme, inset, memo);
+  const prompt = maskedPrompt(row);
+  const open =
+    prompt !== undefined &&
+    (toolsExpanded() || promptMarks().expanded.has(prompt.text));
+  return renderSubmittedUserLines(
+    lines,
+    width,
+    theme,
+    inset,
+    memo,
+    prompt ? theme.fg("dim", MARK_GLYPH) : undefined,
+    open ? maskedPromptLines(prompt.masked, bodyWidth, theme) : undefined,
+  );
+}
+
+type MousePrototype = {
+  handleMouse?: ((event: unknown) => unknown) | undefined;
+  [USER_MOUSE_PATCH]?: {
+    original: ((event: unknown) => unknown) | undefined;
+    own: boolean;
+  };
+};
+
+// A left click on a masked prompt opens or closes its masked text.
+function installUserMousePatch(prototype: MousePrototype): void {
+  if (prototype[USER_MOUSE_PATCH]) return;
+  const own = Object.prototype.hasOwnProperty.call(prototype, "handleMouse");
+  const original = prototype.handleMouse;
+  prototype[USER_MOUSE_PATCH] = { original, own };
+  prototype.handleMouse = function handleMouseWithMaskedPrompt(
+    this: unknown,
+    event: unknown,
+  ): unknown {
+    const mouse = event as { type?: unknown; button?: unknown };
+    const prompt =
+      mouse?.type === "click" && mouse.button === "left"
+        ? maskedPrompt(this)
+        : undefined;
+    if (prompt) {
+      const { expanded } = promptMarks();
+      if (!expanded.delete(prompt.text)) expanded.add(prompt.text);
+      return { handled: true };
+    }
+    return original?.call(this, event);
+  };
+}
+
+function uninstallUserMousePatch(prototype: MousePrototype): void {
+  const patch = prototype[USER_MOUSE_PATCH];
+  if (!patch) return;
+  if (patch.own) prototype.handleMouse = patch.original;
+  else delete prototype.handleMouse;
+  delete prototype[USER_MOUSE_PATCH];
 }
 
 function supportsEmbeddedWorkingStatus(editor: EditorComponent): boolean {
@@ -578,7 +672,18 @@ export default function contentLayout(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
+    promptMarks().layout = "pi-content-layout";
     const ui = ctx.ui;
+    toolsExpanded = () => {
+      try {
+        return ui.getToolsExpanded() === true;
+      } catch {
+        return false;
+      }
+    };
+    installUserMousePatch(
+      UserMessageComponent.prototype as unknown as MousePrototype,
+    );
     activeTheme = ui.theme;
     // Overlapping Pi reloads can start the same TUI binding twice.
     const alreadyBound = editorRegistration?.boundUi === ui;
@@ -650,6 +755,12 @@ export default function contentLayout(pi: ExtensionAPI): void {
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
+    const marks = promptMarks();
+    if (marks.layout === "pi-content-layout") delete marks.layout;
+    toolsExpanded = () => false;
+    uninstallUserMousePatch(
+      UserMessageComponent.prototype as unknown as MousePrototype,
+    );
     if (intercomMessageHook) {
       chatContainerHooks().delete(intercomMessageHook);
       intercomMessageHook = undefined;

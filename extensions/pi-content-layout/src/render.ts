@@ -1,5 +1,9 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
 
 export const OUTER_INSET = 2;
 export const PROMPT_RAIL = "▎";
@@ -109,6 +113,10 @@ function replaceBackground(text: string, backgroundAnsi: string): string {
 export type RenderColors = {
   readonly rail: string;
   readonly surfaceBg: string;
+  // A styled glyph drawn in the top-right corner of a submitted prompt.
+  readonly mark?: string | undefined;
+  // Extra styled rows drawn at the bottom of a submitted prompt.
+  readonly detail?: string | undefined;
 };
 
 export type RenderMemo = {
@@ -116,12 +124,50 @@ export type RenderMemo = {
   store(src: string[], out: string[], colors?: RenderColors): void;
 };
 
+const SENT_AS = "⌁ sent as ";
+
+// pi-neuralyzer's masked prompt, word-wrapped under a dim label with a hanging
+// indent. Rows start with Pi's one-column message padding, like native rows.
+export function maskedPromptLines(
+  masked: string,
+  bodyWidth: number,
+  theme: Theme,
+): string[] {
+  const room = Math.max(
+    1,
+    submittedPromptContentWidth(bodyWidth) - 1 - visibleWidth(SENT_AS),
+  );
+  const rows = [""];
+  for (const word of masked.split(" ")) {
+    let rest = [...word];
+    const used = visibleWidth(rows[rows.length - 1] ?? "");
+    if (used && used + 1 + visibleWidth(word) <= room) {
+      rows[rows.length - 1] += ` ${word}`;
+      continue;
+    }
+    if (used) rows.push("");
+    while (rest.length > room) {
+      rows[rows.length - 1] = rest.slice(0, room).join("");
+      rest = rest.slice(room);
+      rows.push("");
+    }
+    rows[rows.length - 1] = rest.join("");
+  }
+  const indent = " ".repeat(visibleWidth(SENT_AS));
+  return rows.map(
+    (row, index) =>
+      ` ${theme.fg("dim", index === 0 ? SENT_AS : indent)}${theme.fg("muted", row)}`,
+  );
+}
+
 export function renderSubmittedUserLines(
   lines: string[],
   width: number,
   theme: Theme,
   inset = contentInset(width),
   memo?: RenderMemo,
+  mark?: string,
+  detail?: readonly string[],
 ): string[] {
   const blockWidth = width - inset * 2;
   if (inset === 0 || blockWidth <= visibleWidth(PROMPT_RAIL)) {
@@ -132,10 +178,19 @@ export function renderSubmittedUserLines(
   const margin = " ".repeat(inset);
   const surfaceBg = promptSurfaceBg(theme);
   const rail = lines.length === 0 ? "" : theme.fg("borderAccent", PROMPT_RAIL);
-  const colors = lines.length === 0 ? undefined : { rail, surfaceBg };
+  const detailKey = detail?.length ? detail.join("\n") : undefined;
+  const colors =
+    lines.length === 0
+      ? undefined
+      : { rail, surfaceBg, mark, detail: detailKey };
   const cached = memo?.hit(lines, colors);
   if (cached) return cached;
-  const decorated = lines.map((line) => {
+  // Detail rows go above the bottom padding row, after one blank row.
+  const source =
+    detail?.length && lines.length >= 2
+      ? [...lines.slice(0, -1), "", ...detail, lines[lines.length - 1] ?? ""]
+      : lines;
+  const decorated = source.map((line, index) => {
     const { controls, content } = splitLeadingSemanticControls(line);
     const recolored = replaceBackground(content, surfaceBg);
     // The rail glyph (▎) fills only the left quarter of its cell, so one
@@ -144,11 +199,18 @@ export function renderSubmittedUserLines(
     const leftPadding = " ".repeat(SUBMITTED_SIDE_PADDING);
     const rightPadding = " ".repeat(SUBMITTED_SIDE_PADDING + 1);
     const submittedContentWidth = submittedPromptContentWidth(bodyWidth);
-    const body = paintBackground(
-      `${leftPadding}${fitLine(recolored, submittedContentWidth)}${rightPadding}`,
-      bodyWidth,
-      surfaceBg,
-    );
+    // The mark sits in the top padding row's last cell, tucked into the box's
+    // corner, so it never covers text.
+    const markWidth = mark ? visibleWidth(mark) : 0;
+    const marked =
+      index === 0 &&
+      markWidth > 0 &&
+      markWidth < submittedContentWidth &&
+      !stripTerminalSequences(content).trim();
+    const row = marked
+      ? `${leftPadding}${fitLine(recolored, bodyWidth - leftPadding.length - markWidth)}${mark}`
+      : `${leftPadding}${fitLine(recolored, submittedContentWidth)}${rightPadding}`;
+    const body = paintBackground(row, bodyWidth, surfaceBg);
     return `${controls}${margin}${rail}${body}${margin}`;
   });
   memo?.store(lines, decorated, colors);
