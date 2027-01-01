@@ -45,8 +45,26 @@ function formatCwdForFooter(cwd: string, home: string | undefined): string {
 // Shared outer inset with the conversation surface; below this width the
 // decoration drops entirely before content is clipped.
 const EDGE_PAD = 2;
-// On phone-sized terminals, the folder name is the only left-side detail.
-const COMPACT_WIDTH = 40;
+// Lower weights drop first. Change these numbers to retune the ladder.
+const DROP = {
+  thinkingShort: 50,
+  provider: 100,
+  path: 200,
+  cost: 300,
+  separator: 350,
+  session: 400,
+  branch: 500,
+  variants: 600,
+  window: 700,
+  modelCompact: 800,
+  folder: 1000,
+  badges: 1100,
+  agent: 1200,
+  nickname: 1300,
+  thinking: 1400,
+  neuralyzer: 1500,
+  context: 1600,
+};
 
 function padFooterLine(line: string, width: number): string {
   if (width <= EDGE_PAD * 2) return truncateToWidth(line, width, "");
@@ -248,6 +266,10 @@ interface FooterModel {
   readonly showProviderInStats: boolean;
   readonly activeAgent: string | undefined;
   readonly priorityStatuses: readonly (readonly [key: string, text: string])[];
+  readonly statusVariants: ReadonlyMap<
+    string,
+    { text: string; variants: string[] }
+  >;
   /** Remaining statuses for the stats line, sorted by key. */
   readonly statuses: readonly (readonly [key: string, text: string])[];
   readonly belowFooterRows: readonly string[];
@@ -259,6 +281,7 @@ interface FooterEnv {
   readonly thinkingLevel: () => ThinkingLevel;
   readonly stats: StatsVisibility;
   readonly usage: (entries: readonly SessionEntry[]) => UsageTotals;
+  readonly statusVariants: FooterModel["statusVariants"];
 }
 
 function collectFooterData(
@@ -285,6 +308,7 @@ function collectFooterData(
       : undefined,
     showProviderInStats: footerData.getAvailableProviderCount() > 1,
     activeAgent: statuses.get(ACTIVE_AGENT_STATUS) || undefined,
+    statusVariants: env.statusVariants,
     priorityStatuses: Array.from(statuses.entries())
       .filter(([key]) => key.startsWith(PRIORITY_STATUS_PREFIX))
       .sort(([a], [b]) => a.localeCompare(b)),
@@ -333,7 +357,6 @@ function formatStatus(key: string, text: string, theme: Theme): string {
 function layoutMainLine(
   model: FooterModel,
   contentWidth: number,
-  compact: boolean,
   theme: Theme,
 ): {
   providerVisible: boolean;
@@ -341,182 +364,175 @@ function layoutMainLine(
   spans: Array<{ key: string; text: string; start: number; end: number }>;
 } {
   const { percent, window } = model.context;
-  const percentLabel =
-    percent !== undefined
-      ? `${percent.toFixed(1)}%/${formatTokens(window)}`
-      : `?/${formatTokens(window)}`;
-  const contextColored = theme.fg(contextColor(percent ?? 0), percentLabel);
-
-  // Left: cwd (branch) • session — then cost • context
+  const percentLabel = percent === undefined ? "?" : `${Math.round(percent)}%`;
   const cwd = model.cwd;
   const slash = cwd.lastIndexOf(sep);
-  const lastName = slash >= 0 ? cwd.slice(slash + 1) : cwd;
-  const cwdSection =
+  const lastName = cwd.slice(slash + 1) || cwd;
+  const cwdFull =
     slash > 0
-      ? `${theme.fg("dim", cwd.slice(0, slash + 1))}${theme.fg("muted", lastName)}`
+      ? theme.fg("dim", cwd.slice(0, slash + 1)) + theme.fg("muted", lastName)
       : theme.fg("muted", cwd);
   const folder = theme.fg("muted", lastName);
-  const branch = model.gitBranch
-    ? theme.fg("dim", ` (${model.gitBranch})`)
-    : "";
-  const session = model.sessionName
-    ? theme.fg("dim", ` • ${model.sessionName}`)
-    : "";
-  const cost = model.usage.cost;
-  const costPart =
-    cost > 0 ? ` ${theme.fg("dim", `${formatCost(cost)} •`)}` : "";
-  const contextPart = ` ${contextColored}`;
-  const leftFull = cwdSection + branch + session + costPart + contextPart;
-  const leftFlat = folder + branch + session + costPart + contextPart;
-  const leftFlatNoCost = folder + branch + session + contextPart;
-  const leftNoSession = folder + branch + contextPart;
-  const leftNoBranch = folder + contextPart;
-
-  const separator = compact ? "• " : " • ";
-  const separatorWidth = visibleWidth(separator);
-  const dimSeparator = theme.fg("dim", separator);
-  const { full, compact: compactLabel, nickname } = model.modelLabel;
-  const level = model.thinkingLevel;
-  const thinking = level === undefined ? undefined : THINKING_DISPLAY[level];
-  const formatThinking = (label: string | undefined) =>
-    thinking && label ? theme.fg(thinking.color, separator + label) : "";
-  const widthWithThinking =
-    contentWidth - visibleWidth(formatThinking(thinking?.label));
-  // Keep the whole nickname before spending space on thinking or the version.
-  const compactThinking =
-    widthWithThinking > 1 &&
-    (!nickname || visibleWidth(nickname) <= widthWithThinking)
-      ? thinking?.label
-      : undefined;
-  const modelWidth = compactThinking ? widthWithThinking : contentWidth;
-  const label =
-    nickname && visibleWidth(compactLabel) > widthWithThinking
-      ? nickname
-      : compactLabel;
-  const leanLabel = truncateToWidth(
-    theme.fg("muted", label),
-    modelWidth,
-    compactThinking ? "…" : "",
-  );
-  const leanCore = leanLabel + formatThinking(compactThinking);
-  const priority = [];
-  let priorityPrefix = "";
-  let remaining = contentWidth - visibleWidth(leanCore);
-  for (const [key, text] of model.priorityStatuses) {
-    const full = sanitize(text);
-    const variants = [full];
-    if (key === "priority:neuralyzer") {
-      const compact = full.replace(/Neuralyzer:\s*/i, "");
-      if (compact !== full) {
-        variants.push(compact);
-        const icon = compact.match(/^(?:\x1b\[[0-?]*[ -/]*[@-~])*\S+/)?.[0];
-        if (icon) variants.push(icon + "\x1b[0m");
-      }
-    }
-    const label = variants.find((value) => {
-      const width = visibleWidth(value);
-      return width > 0 && width + separatorWidth <= remaining;
-    });
-    if (!label) continue;
-    const width = visibleWidth(label);
-    priority.push({ key, text, width });
-    priorityPrefix += label + dimSeparator;
-    remaining -= width + separatorWidth;
-  }
-  const agentPrefix =
-    !compact && model.activeAgent ? model.activeAgent + dimSeparator : "";
-  const agentIcon = model.activeAgent?.match(
+  const agentMatch = model.activeAgent?.match(
     /^(?:\x1b\[[0-?]*[ -/]*[@-~])*([^\s\x1b]+)\s/u,
   );
-  const agentIconPrefix =
-    agentIcon &&
+  const agentIcon =
+    agentMatch &&
     /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(
-      agentIcon[1]!,
+      agentMatch[1]!,
     )
-      ? agentIcon[0].trimEnd() + "\x1b[0m" + dimSeparator
+      ? agentMatch[0].trimEnd() + "\x1b[0m"
       : "";
 
-  // Right-side model detail, most to least: provider and full thinking level,
-  // provider and short level, full model name, then the short model name.
-  type ModelDetail = { readonly core: string; readonly provider: boolean };
-  const fullLabel = theme.fg("muted", full);
-  const shortThinking = formatThinking(thinking?.label);
-  const provider = model.provider
-    ? theme.fg("dim", model.provider) + dimSeparator
+  let path = cwdFull;
+  let branch = model.gitBranch ? theme.fg("dim", ` (${model.gitBranch})`) : "";
+  let session = model.sessionName
+    ? theme.fg("dim", ` • ${model.sessionName}`)
     : "";
-  const hasProvider = Boolean(provider);
-  const withLevel: ModelDetail = {
-    core: provider + fullLabel + formatThinking(level),
-    provider: hasProvider,
-  };
-  const withProvider: ModelDetail = {
-    core: provider + fullLabel + shortThinking,
-    provider: hasProvider,
-  };
-  const fullName: ModelDetail = {
-    core: fullLabel + shortThinking,
-    provider: false,
-  };
-  const shortName: ModelDetail = { core: leanCore, provider: false };
-
-  // One ordered list of layouts, widest first. Each step hides one more
-  // detail, so narrowing the terminal never brings a hidden detail back.
-  const layouts: Array<[left: string, agent: string, detail: ModelDetail]> =
-    compact
-      ? [
-          // Compact frees the left side; don't spend it re-adding the provider.
-          [folder, agentIconPrefix, fullName],
-          [folder, agentIconPrefix, shortName],
-          ["", agentIconPrefix, shortName],
-          [folder, "", fullName],
-          [folder, "", shortName],
-          ["", "", shortName],
-        ]
-      : [
-          [leftFull, agentPrefix, withLevel],
-          [leftFull, agentPrefix, withProvider],
-          [leftFull, agentPrefix, fullName],
-          [leftFlat, agentPrefix, fullName],
-          [leftFlatNoCost, agentPrefix, fullName],
-          [leftFlatNoCost, agentIconPrefix, fullName],
-          [leftNoSession, agentIconPrefix, fullName],
-          [leftNoBranch, agentIconPrefix, fullName],
-          [leftFlatNoCost, "", fullName],
-          [leftNoSession, "", fullName],
-          [leftNoBranch, "", fullName],
-          [leftNoBranch, "", shortName],
-        ];
-  const fits = (l: string, r: string) =>
-    visibleWidth(l) + (l ? 2 : 0) + visibleWidth(r) <= contentWidth;
-  const chosen =
-    layouts.find(([l, agent, detail]) =>
-      fits(l, priorityPrefix + agent + detail.core),
-    ) ?? layouts[layouts.length - 1]!;
-  const [usedLeft, agent, detail] = chosen;
-  const usedRight = priorityPrefix + agent + detail.core;
-  const providerVisible = detail.provider;
-
-  // Only the last layout can still overflow; clip the left side, never the model.
-  const leftSpace = contentWidth - visibleWidth(usedRight);
-  const left = fits(usedLeft, usedRight)
-    ? usedLeft
-    : truncateToWidth(
-        usedLeft,
-        Math.max(0, leftSpace - 2),
-        theme.fg("dim", "..."),
-      );
-
-  let position = contentWidth - visibleWidth(usedRight);
-  const padding = " ".repeat(position - visibleWidth(left));
-  const line = left + theme.fg("dim", padding) + usedRight;
-  const spans = priority.map(({ key, text, width }) => {
-    const start = position;
-    position += width + separatorWidth;
-    return { key, text, start, end: start + width };
+  let cost =
+    model.usage.cost > 0
+      ? theme.fg("dim", `${formatCost(model.usage.cost)} •`)
+      : "";
+  let context = theme.fg(
+    contextColor(percent ?? 0),
+    `${percentLabel}/${formatTokens(window)}`,
+  );
+  let agent = model.activeAgent ?? "";
+  let provider = model.provider ?? "";
+  let label = model.modelLabel.full;
+  const thinking =
+    model.thinkingLevel === undefined
+      ? undefined
+      : THINKING_DISPLAY[model.thinkingLevel];
+  let level = model.thinkingLevel as string | undefined;
+  let separator = " • ";
+  const badges = model.priorityStatuses.map(([key, text]) => ({
+    key,
+    text,
+    label: sanitize(text),
+    variants:
+      model.statusVariants.get(key)?.text === text
+        ? model.statusVariants.get(key)!.variants.map(sanitize)
+        : [],
+  }));
+  const steps: Array<{ weight: number; apply: () => void }> = [];
+  const add = (weight: number, apply: () => void) =>
+    steps.push({ weight, apply });
+  add(DROP.thinkingShort, () => {
+    level = thinking?.label;
   });
-  return { line, spans, providerVisible };
-}
+  add(DROP.provider, () => {
+    provider = "";
+  });
+  add(DROP.path, () => {
+    if (visibleWidth(folder) <= visibleWidth(path)) path = folder;
+  });
+  add(DROP.cost, () => {
+    cost = "";
+  });
+  add(DROP.session, () => {
+    session = "";
+  });
+  add(DROP.branch, () => {
+    branch = "";
+  });
+  for (const badge of badges) {
+    for (const variant of badge.variants) {
+      add(DROP.variants, () => {
+        if (visibleWidth(variant) <= visibleWidth(badge.label))
+          badge.label = variant;
+      });
+    }
+  }
+  add(DROP.variants, () => {
+    agent = agentIcon;
+  });
+  add(DROP.window, () => {
+    context = theme.fg(contextColor(percent ?? 0), percentLabel);
+  });
+  add(DROP.modelCompact, () => {
+    if (visibleWidth(model.modelLabel.compact) <= visibleWidth(label))
+      label = model.modelLabel.compact;
+  });
+  add(DROP.separator, () => {
+    separator = "• ";
+  });
+  add(DROP.folder, () => {
+    path = "";
+  });
+  for (const badge of badges) {
+    if (badge.key !== "priority:neuralyzer")
+      add(DROP.badges, () => {
+        badge.label = "";
+      });
+  }
+  add(DROP.agent, () => {
+    agent = "";
+  });
+  add(DROP.nickname, () => {
+    const nickname = model.modelLabel.nickname;
+    if (nickname && visibleWidth(nickname) <= visibleWidth(label))
+      label = nickname;
+  });
+  add(DROP.thinking, () => {
+    level = undefined;
+  });
+  for (const badge of badges) {
+    if (badge.key === "priority:neuralyzer")
+      add(DROP.neuralyzer, () => {
+        badge.label = "";
+      });
+  }
+  add(DROP.context, () => {
+    context = "";
+  });
+  steps.sort((a, b) => a.weight - b.weight);
 
+  const parts = () => {
+    const leftBase = path + branch + session;
+    const left = [leftBase, cost, context].filter(Boolean).join(" ");
+    const right = [
+      ...badges.map((badge) => badge.label).filter(Boolean),
+      agent,
+      provider ? theme.fg("dim", provider) : "",
+      theme.fg("muted", label),
+      level && thinking ? theme.fg(thinking.color, level) : "",
+    ]
+      .filter(Boolean)
+      .join(theme.fg("dim", separator));
+    return { left, right };
+  };
+  const width = () => {
+    const { left, right } = parts();
+    return visibleWidth(left) + (left ? 2 : 0) + visibleWidth(right);
+  };
+  for (const step of steps) {
+    if (width() <= contentWidth) break;
+    step.apply();
+  }
+  if (width() > contentWidth)
+    label = truncateToWidth(label, Math.max(0, contentWidth), "…");
+  const { left, right } = parts();
+  const position = Math.max(0, contentWidth - visibleWidth(right));
+  const line =
+    left +
+    theme.fg("dim", " ".repeat(Math.max(0, position - visibleWidth(left)))) +
+    right;
+  let cursor = position;
+  const spans = badges
+    .filter((badge) => badge.label)
+    .map((badge) => {
+      const start = cursor;
+      cursor += visibleWidth(badge.label) + visibleWidth(separator);
+      return {
+        key: badge.key,
+        text: badge.text,
+        start,
+        end: start + visibleWidth(badge.label),
+      };
+    });
+  return { line, spans, providerVisible: Boolean(provider) };
+}
 /** Optional stats line: token stats • provider • other statuses. */
 function layoutStatsLine(
   model: FooterModel,
@@ -554,12 +570,7 @@ function layoutFooter(
   // Below the inset threshold the decoration drops entirely, so the content
   // budget is the full width, matching padFooterLine.
   const contentWidth = width > EDGE_PAD * 2 ? width - EDGE_PAD * 2 : width;
-  const main = layoutMainLine(
-    model,
-    contentWidth,
-    width <= COMPACT_WIDTH,
-    theme,
-  );
+  const main = layoutMainLine(model, contentWidth, theme);
   const inset = width > EDGE_PAD * 2 ? EDGE_PAD : 0;
   const spans = main.spans.map((span) => ({
     ...span,
@@ -589,6 +600,26 @@ function layoutFooter(
 export default function (pi: ExtensionAPI) {
   let stats: StatsVisibility = "hidden";
   let requestFooterRender: (() => void) | undefined;
+  const statusVariants = new Map<
+    string,
+    { text: string; variants: string[] }
+  >();
+
+  pi.events.on("status:variants", (data) => {
+    if (
+      !isRecord(data) ||
+      typeof data.key !== "string" ||
+      typeof data.text !== "string" ||
+      !Array.isArray(data.variants) ||
+      !data.variants.every((variant) => typeof variant === "string")
+    )
+      return;
+    statusVariants.set(data.key, {
+      text: data.text,
+      variants: [...data.variants],
+    });
+    requestFooterRender?.();
+  });
 
   pi.on("session_shutdown", () => {
     requestFooterRender = undefined;
@@ -623,14 +654,17 @@ export default function (pi: ExtensionAPI) {
       const usage = createUsageCounter();
       let spans: ReturnType<typeof layoutFooter>["spans"] = [];
       let renderedWidth: number | undefined;
+      let cache: { key: string; lines: string[] } | undefined;
 
       return {
         dispose() {
+          cache = undefined;
           spans = [];
           unsubBranch();
           if (requestFooterRender === rerender) requestFooterRender = undefined;
         },
         invalidate() {
+          cache = undefined;
           spans = [];
         },
         handleMouse(event: TuiMouseEvent) {
@@ -658,10 +692,17 @@ export default function (pi: ExtensionAPI) {
             thinkingLevel: () => pi.getThinkingLevel(),
             stats,
             usage,
+            statusVariants,
           });
+          const key = JSON.stringify([
+            width,
+            { ...model, statusVariants: Array.from(model.statusVariants) },
+          ]);
+          if (cache?.key === key) return cache.lines;
           const layout = layoutFooter(model, width, theme);
           spans = layout.spans;
           renderedWidth = width;
+          cache = { key, lines: layout.lines };
           return layout.lines;
         },
       };

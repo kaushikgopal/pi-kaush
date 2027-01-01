@@ -16,9 +16,51 @@ The footer starts just below the prompt, with no blank row. It shows the project
 
 ### As the terminal narrows
 
-Each step hides one detail, most expendable first. The right side starts with the provider, the full model name, and the full thinking level. As space shrinks, the thinking level shortens and the provider drops. The left side then gives up its path, cost, and branch, and the active agent drops before the model name is shortened. At the smallest widths, only the model's family name remains.
+The footer drops the least important detail first, one step at a time, until the line fits. Narrowing never brings a detail back. The model and context percentage stay longest.
 
-This works for any provider. The provider label comes from Pi, so it reads `OpenAI Codex`, `Anthropic`, `Google`, or `OpenRouter`. GPT, Claude, and Gemini model names shorten to their version and family, then to the family alone:
+Details drop in this order:
+
+1. Thinking level shortens: `high` → `hi`
+2. Provider
+3. Full path shortens to the folder
+4. Cost
+5. Dots tighten: `•` → `• `
+6. Session name
+7. Branch
+8. Badges and the agent shorten to icons: `🛡️ On` → `🛡️✓`, `🧠 reviewer` → `🧠`
+9. Context window: `45%/262k` → `45%`
+10. Model shortens: `GPT-6.2 Sol` → `6.2 Sol`
+11. Folder
+12. Other badges
+13. Agent icon
+14. Model shortens to its family: `Sol`
+15. Thinking level
+16. Neuralyzer
+17. Context percentage
+
+Here’s one footer at different widths. Exact cutoffs depend on the labels.
+
+| Columns | Left side                                    | Right side                                                      | What changed         |
+| ------: | -------------------------------------------- | --------------------------------------------------------------- | -------------------- |
+|     140 | `/workspace/project (main) $0.55 • 45%/262k` | `🛡️ On • ● 2 • 🧠 reviewer • OpenAI Codex • GPT-6.2 Sol • high` | Everything fits      |
+|     108 | `/workspace/project (main) $0.55 • 45%/262k` | `🛡️ On • ● 2 • 🧠 reviewer • OpenAI Codex • GPT-6.2 Sol • hi`   | Thinking shortens    |
+|     106 | `/workspace/project (main) $0.55 • 45%/262k` | `🛡️ On • ● 2 • 🧠 reviewer • GPT-6.2 Sol • hi`                  | Provider drops       |
+|      91 | `project (main) $0.55 • 45%/262k`            | `🛡️ On • ● 2 • 🧠 reviewer • GPT-6.2 Sol • hi`                  | Path shortens        |
+|      80 | `project (main) 45%/262k`                    | `🛡️ On • ● 2 • 🧠 reviewer • GPT-6.2 Sol • hi`                  | Cost drops           |
+|      72 | `project (main) 45%/262k`                    | `🛡️ On• ● 2• 🧠 reviewer• GPT-6.2 Sol• hi`                      | Dots tighten         |
+|      68 | `project 45%/262k`                           | `🛡️ On• ● 2• 🧠 reviewer• GPT-6.2 Sol• hi`                      | Branch drops         |
+|      59 | `project 45%/262k`                           | `🛡️✓• ● 2• 🧠• GPT-6.2 Sol• hi`                                 | Badges become icons  |
+|      50 | `project 45%`                                | `🛡️✓• ● 2• 🧠• GPT-6.2 Sol• hi`                                 | Context window drops |
+|      45 | `project 45%`                                | `🛡️✓• ● 2• 🧠• 6.2 Sol• hi`                                     | Model shortens       |
+|      41 | `45%`                                        | `🛡️✓• ● 2• 🧠• 6.2 Sol• hi`                                     | Folder drops         |
+|      33 | `45%`                                        | `🛡️✓• 🧠• 6.2 Sol• hi`                                          | Other badge drops    |
+|      28 | `45%`                                        | `🛡️✓• 6.2 Sol• hi`                                              | Agent drops          |
+|      24 | `45%`                                        | `🛡️✓• Sol• hi`                                                  | Model shows family   |
+|      20 | `45%`                                        | `🛡️✓• Sol`                                                      | Thinking drops       |
+|      16 | `45%`                                        | `Sol`                                                           | Neuralyzer drops     |
+|      11 | —                                            | `Sol`                                                           | Context drops        |
+
+The provider label comes from Pi, such as `OpenAI Codex`, `Anthropic`, or `Google`. GPT, Claude, and Gemini names shorten to their version and family, then to the family alone:
 
 | Full name                     | Shorter     | Shortest |
 | ----------------------------- | ----------- | -------- |
@@ -29,36 +71,18 @@ This works for any provider. The provider label comes from Pi, so it reads `Open
 
 Other names, such as `Llama 4 Maverick`, stay whole and clip with `…` only when nothing else fits.
 
-Here’s one footer at different terminal widths. Exact cutoffs depend on the labels.
+To retune the order, change the weights in the `DROP` table at the top of `src/index.ts`. Lower weights drop first.
 
-| Columns | Left side                                      | Right side                                                 | What changed                                                                        |
-| ------: | ---------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-|     106 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • OpenAI Codex • GPT-6.2 Sol • high` | Everything fits                                                                     |
-|     105 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • OpenAI Codex • GPT-6.2 Sol • hi`   | Thinking level shortens                                                             |
-|     103 | `/workspace/project (main) $0.55 • 44.6%/262k` | `2 workers • reviewer • GPT-6.2 Sol • hi`                  | Provider drops                                                                      |
-|      88 | `project (main) $0.55 • 44.6%/262k`            | `2 workers • reviewer • GPT-6.2 Sol • hi`                  | Full path becomes the folder name                                                   |
-|      77 | `project (main) 44.6%/262k`                    | `2 workers • reviewer • GPT-6.2 Sol • hi`                  | Cost drops                                                                          |
-|      69 | `project (main) 44.6%/262k`                    | `2 workers • GPT-6.2 Sol • hi`                             | Active agent drops                                                                  |
-|      58 | `project 44.6%/262k`                           | `2 workers • GPT-6.2 Sol • hi`                             | Branch drops                                                                        |
-|      51 | `project 44.6%/262k`                           | `2 workers • 6.2 Sol • hi`                                 | Model name shortens                                                                 |
-|      40 | `project`                                      | `2 workers• GPT-6.2 Sol• hi`                               | Compact layout keeps only the folder on the left, so the full model name fits again |
-|      38 | `project`                                      | `2 workers• 6.2 Sol• hi`                                   | Model name shortens                                                                 |
-|      34 | —                                              | `2 workers• 6.2 Sol• hi`                                   | Folder drops                                                                        |
-|      25 | `project`                                      | `6.2 Sol• hi`                                              | Badge drops; folder fits again                                                      |
-|      23 | —                                              | `6.2 Sol• hi`                                              | Folder drops                                                                        |
-|      14 | —                                              | `Sol• hi`                                                  | Only the family name and thinking level fit                                         |
-|      10 | —                                              | `Sol`                                                      | Thinking level drops to keep the whole family name                                  |
+A priority badge can offer shorter forms by emitting `status:variants` with `{ key, text, variants }`. `text` must match the badge's current status exactly, and `variants` run from widest to narrowest. The footer ignores variants for outdated text.
 
-On the right, the footer puts one space on each side of a middle dot. At 40 columns or fewer, it keeps only the space after the dot.
-
-Thinking labels keep their colors in either form. The short labels are `off`, `min`, `low`, `med`, `hi`, `xhi`, and `max`. Context usage changes color at 60% and 80%.
+Thinking labels keep their colors in either form. The short labels are `off`, `min`, `low`, `med`, `hi`, `xhi`, and `max`. Context usage rounds to a whole percentage but changes color at the original 60% and 80% thresholds.
 
 ### More stats on demand
 
 Run `/footer-more-stats [on|off|toggle]` for a second row with cumulative token counts, cache hit rate, and extension statuses such as MCP. If you have multiple providers, this row also shows the current provider when it doesn't fit on the main row. It's off by default:
 
 ```text
-  /workspace/project (main) $0.55 • 44.6%/262k               OpenAI Codex • GPT-6.2 Sol • high
+  /workspace/project (main) $0.55 • 45%/262k                 OpenAI Codex • GPT-6.2 Sol • high
   ↑228k ↓72k ¢99.6% • 🔌 2/3
 ```
 

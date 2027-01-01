@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.12
+
+- Use extension-provided `status:variants` to shorten priority badges instead of guessing Neuralyzer labels.
+- Drop main-line details by weight without bringing them back on narrower terminals; round context usage to a whole percent.
+- Cache rendered lines and click spans until footer data, width, or theme invalidation changes.
+
 ## 0.1.4
 
 - Export the `below-footer:` status prefix as `BELOW_FOOTER_PREFIX`, count session usage incrementally instead of rescanning every entry per render, and treat malformed usage fields as zero instead of failing the render.

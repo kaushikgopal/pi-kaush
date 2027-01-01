@@ -1,5 +1,5 @@
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import registerFooter, { BELOW_FOOTER_PREFIX } from "../src/index.ts";
 
 type Footer = {
@@ -37,6 +37,9 @@ type HarnessOptions = {
   }>;
   providerCount?: number;
   thinkingLevel?: string;
+  cwd?: string;
+  session?: string;
+  branch?: string;
   footerTheme?: {
     fg(color: string, text: string): string;
     style?(text: string, options: { fg?: string; dim?: boolean }): string;
@@ -78,6 +81,7 @@ function createHarness(options: HarnessOptions = {}) {
   const workingVisibility: boolean[] = [];
   const notifications: Array<{ message: string; level: string }> = [];
   const events: Array<{ name: string; data: unknown }> = [];
+  const eventHandlers = new Map<string, (data: unknown) => void>();
   let footerFactory:
     | ((tui: any, theme: any, footerData: any) => Footer)
     | undefined;
@@ -95,7 +99,14 @@ function createHarness(options: HarnessOptions = {}) {
     },
     getThinkingLevel: () => options.thinkingLevel ?? "off",
     events: {
-      emit: (name: string, data: unknown) => events.push({ name, data }),
+      on: (name: string, handler: (data: unknown) => void) => {
+        eventHandlers.set(name, handler);
+        return () => eventHandlers.delete(name);
+      },
+      emit: (name: string, data: unknown) => {
+        events.push({ name, data });
+        eventHandlers.get(name)?.(data);
+      },
     },
   } as never);
 
@@ -114,8 +125,8 @@ function createHarness(options: HarnessOptions = {}) {
         PROVIDER_NAMES[provider] ?? provider,
     },
     sessionManager: {
-      getCwd: () => "/workspace/very/long/project",
-      getSessionName: () => "session",
+      getCwd: () => options.cwd ?? "/workspace/very/long/project",
+      getSessionName: () => options.session ?? "session",
       getEntries: () => options.entries ?? [usageEntry(1, 1, 0, 0, 1.23)],
     },
     getContextUsage: () =>
@@ -142,6 +153,7 @@ function createHarness(options: HarnessOptions = {}) {
     context,
     commands,
     fire,
+    emit: (name: string, data: unknown) => eventHandlers.get(name)?.(data),
     notifications,
     events,
     workingVisibility,
@@ -160,7 +172,7 @@ function createHarness(options: HarnessOptions = {}) {
         options.footerTheme ?? theme,
         {
           getExtensionStatuses: () => options.statuses ?? new Map(),
-          getGitBranch: () => "branch",
+          getGitBranch: () => options.branch ?? "branch",
           getAvailableProviderCount: () => options.providerCount ?? 2,
           onBranchChange: () => () => {},
         },
@@ -244,190 +256,97 @@ describe("edge padding", () => {
 });
 
 describe("narrow footer degradation", () => {
-  test("shortens the path, then drops cost, session and branch as space runs out", () => {
+  test("drops path, cost, session and branch in order", () => {
     const footer = createHarness().start();
-    const full =
-      "/workspace/very/long/project (branch) • session $1.23 • 44.6%/262k";
-    const flat = "project (branch) • session $1.23 • 44.6%/262k";
-    const noCost = "project (branch) • session 44.6%/262k";
     const right = "model";
-    const render = (width: number) => mainLine(footer, width).trim();
-
-    expect(render(widthFor(full, right))).toBe(`${full}  ${right}`);
-    expect(render(widthFor(flat, right))).toBe(`${flat}  ${right}`);
-    expect(render(widthFor(noCost, right))).toBe(`${noCost}  ${right}`);
-
-    expect(render(widthFor(noCost, right) - 1)).toMatch(
-      /^project \(branch\) 44\.6%\/262k +model$/,
-    );
-    expect(render(40)).not.toContain("session");
+    const rows = [
+      "/workspace/very/long/project (branch) • session $1.23 • 45%/262k",
+      "project (branch) • session $1.23 • 45%/262k",
+      "project (branch) • session 45%/262k",
+      "project (branch) 45%/262k",
+      "project 45%/262k",
+    ];
+    for (const left of rows)
+      expect(mainLine(footer, widthFor(left, right)).trim()).toBe(
+        `${left}  ${right}`,
+      );
   });
 
-  test("uses two spaces per dot at regular widths and one in compact mode", () => {
+  test("tightens separators after cost drops and before session drops", () => {
     const footer = createHarness({
       model: { reasoning: true },
       thinkingLevel: "high",
       statuses: new Map([["priority:workers", "2 workers"]]),
     }).start();
-
     expect(mainLine(footer, 120)).toContain(
       "2 workers • provider • model • high",
     );
-    expect(mainLine(footer, 41)).toContain("2 workers • model • hi");
-    expect(mainLine(footer, 40)).toContain("2 workers• model• hi");
+    let widest = 0;
+    for (let width = 120; width > 0 && !widest; width--)
+      if (plain(mainLine(footer, width)).includes("2 workers• "))
+        widest = width;
+    const tight = plain(mainLine(footer, widest));
+    const loose = plain(mainLine(footer, widest + 1));
+    expect(loose).toContain("2 workers • model • hi");
+    expect(tight).toContain("2 workers• model• hi");
+    expect(tight).not.toContain("$1.23");
+    expect(tight).toContain("session");
   });
 
-  test("keeps the folder after dropping the branch, then hides it below its fit width", () => {
+  test.each([
+    ["GPT-6.2 Sol", "6.2 Sol", "Sol"],
+    ["Claude Opus 5.5", "Opus 5.5", "Opus"],
+    ["Gemini 4 Neon", "4 Neon", "Neon"],
+  ])("shortens %s to %s then %s", (name, compact, nickname) => {
     const footer = createHarness({
-      model: { name: "GPT-6.2 Sol", reasoning: true },
-      thinkingLevel: "xhigh",
+      model: { name, reasoning: true },
+      thinkingLevel: "high",
     }).start();
-
-    expect(mainLine(footer, 40).trim()).toMatch(
-      /^project +.*GPT-6\.2 Sol• xhi$/,
+    expect(mainLine(footer, 120)).toContain(`${name} • high`);
+    expect(mainLine(footer, widthFor("45%", `${compact}• hi`))).toContain(
+      `${compact}• hi`,
     );
-    expect(mainLine(footer, 25)).toBe("  project  6.2 Sol• xhi  ");
-    const smallest = mainLine(footer, 24);
-    expect(smallest.trim()).toMatch(/^(GPT-)?6\.2 Sol• xhi$/);
-    expect(smallest.endsWith("Sol• xhi  ")).toBe(true);
-    const wider = plain(mainLine(footer, 41)).trim();
-    expect(wider).toMatch(/^project .*6\.2 Sol • xhi$/);
-    expect(wider).not.toContain("(branch)");
-    expect(mainLine(footer, 80)).toContain(
-      "(branch) • session $1.23 • 44.6%/262k",
+    expect(mainLine(footer, widthFor("45%", `${nickname}• hi`))).toContain(
+      `${nickname}• hi`,
     );
+    expect(mainLine(footer, widthFor("45%", nickname))).toContain(nickname);
   });
 
-  test.each([
-    [
-      "GPT-6.2 Sol",
-      "openai-codex",
-      [
-        "OpenAI Codex • GPT-6.2 Sol • high",
-        "OpenAI Codex • GPT-6.2 Sol • hi",
-        "GPT-6.2 Sol • hi",
-        "6.2 Sol• hi",
-      ],
-      "Sol",
-    ],
-    [
-      "Claude Opus 5.5",
-      "anthropic",
-      [
-        "Anthropic • Claude Opus 5.5 • high",
-        "Anthropic • Claude Opus 5.5 • hi",
-        "Claude Opus 5.5 • hi",
-        "Opus 5.5• hi",
-      ],
-      "Opus",
-    ],
-    [
-      "Gemini 4 Neon",
-      "google",
-      [
-        "Google • Gemini 4 Neon • high",
-        "Google • Gemini 4 Neon • hi",
-        "Gemini 4 Neon • hi",
-        "4 Neon• hi",
-      ],
-      "Neon",
-    ],
-  ])(
-    "discloses %s detail in order as space returns",
-    (name, provider, steps, nickname) => {
-      const footer = createHarness({
-        model: { name, provider, reasoning: true },
-        providerCount: 1,
-        thinkingLevel: "high",
-      }).start();
-      const left =
-        "/workspace/very/long/project (branch) • session $1.23 • 44.6%/262k";
-      const [withLevel, withProvider, fullName, compact] = steps as [
-        string,
-        string,
-        string,
-        string,
-      ];
-
-      // Provider and thinking detail drop while the full path still fits.
-      for (const right of [withLevel, withProvider, fullName]) {
-        expect(mainLine(footer, widthFor(left, right)).trim()).toBe(
-          `${left}  ${right}`,
-        );
-      }
-      // The left side gives up its detail before the model name shortens.
-      expect(mainLine(footer, widthFor(left, fullName) - 1).trim()).toMatch(
-        new RegExp(`^project .*  ${escape(fullName)}$`),
-      );
-      expect(mainLine(footer, visibleWidth(compact) + 4).trim()).toBe(compact);
-      const narrow = `${nickname}• hi`;
-      expect(mainLine(footer, visibleWidth(narrow) + 4).trim()).toBe(narrow);
-      expect(mainLine(footer, visibleWidth(nickname) + 4).trim()).toBe(
-        nickname,
-      );
-    },
-  );
-
-  test.each([
-    ["GPT-6.2 Sol", "6.2 Sol• hi", "Sol• hi", "Sol"],
-    ["Claude Opus 5.5", "Opus• hi", "Opus• hi", "Opus"],
-  ])(
-    "keeps the nickname for %s as the footer narrows",
-    (name, full, narrow, tiny) => {
-      const footer = createHarness({
-        model: { name, reasoning: true },
-        thinkingLevel: "high",
-      }).start();
-
-      expect(mainLine(footer, 15).trim()).toBe(full);
-      expect(mainLine(footer, 14).trim()).toBe(narrow);
-      expect(mainLine(footer, 10).trim()).toBe(tiny);
-    },
-  );
-
-  test("keeps a complete thinking label when the model name needs clipping", () => {
+  test("drops thinking before clipping a custom model", () => {
     const footer = createHarness({
       model: { name: "Custom Reasoning Model", reasoning: true },
       thinkingLevel: "medium",
     }).start();
-
-    expect(plain(mainLine(footer, 16)).trim()).toBe("Custom…• med");
+    expect(plain(mainLine(footer, 16)).trim()).toBe("Custom Reas…");
   });
 
   test("shortens an active agent to its emoji before dropping it", () => {
     const footer = createHarness({
       statuses: new Map([["active-agent", "\x1b[1m\x1b[33m🧑‍💻 coder\x1b[0m"]]),
     }).start();
-
     expect(plain(mainLine(footer, 120))).toContain(
       "🧑‍💻 coder • provider • model",
     );
-    expect(plain(mainLine(footer, 40))).toContain("🧑‍💻• model");
-    expect(plain(mainLine(footer, 40))).not.toContain("coder");
-    expect(plain(mainLine(footer, 11)).trim()).toBe("model");
+    const rows = Array.from({ length: 120 }, (_, i) =>
+      plain(mainLine(footer, 120 - i)),
+    );
+    expect(
+      rows.some((line) => line.includes("🧑‍💻") && !line.includes("coder")),
+    ).toBe(true);
+    expect(rows.at(-1)).not.toContain("🧑‍💻");
     for (let width = 1; width <= 120; width++)
       expect(visibleWidth(mainLine(footer, width))).toBeLessThanOrEqual(width);
   });
 
-  test("drops the active agent before clipping the model", () => {
-    const harness = createHarness({
+  test("hides an agent without an emoji at the variant step", () => {
+    const footer = createHarness({
       statuses: new Map([["active-agent", "Working…"]]),
-    });
-    const footer = harness.start();
-
-    const leftLean = "project (branch) • session 44.6%/262k";
-    const rightWithAgent = "Working… • model";
-    expect(
-      mainLine(footer, widthFor(leftLean, rightWithAgent)).trim(),
-    ).toContain(rightWithAgent);
-
-    const line = mainLine(footer, widthFor(leftLean, rightWithAgent) - 1);
-    expect(line).not.toContain("Working…");
-    expect(line).not.toContain("$1.23");
-    expect(line).toMatch(/model\s+$/);
+    }).start();
+    expect(mainLine(footer, 120)).toContain("Working…");
+    expect(mainLine(footer, 25)).not.toContain("Working…");
+    expect(mainLine(footer, 25)).toContain("model");
   });
 });
-
 describe("usage and context", () => {
   test("calculates the cache hit rate from cumulative usage", () => {
     const harness = createHarness({
@@ -484,7 +403,7 @@ describe("usage and context", () => {
     }).start();
 
     expect(mainLine(footer, 200)).toContain(
-      `[${expectedColor}]${percent.toFixed(1)}%/262k[/${expectedColor}]`,
+      `[${expectedColor}]${Math.round(percent)}%/262k[/${expectedColor}]`,
     );
   });
 });
@@ -566,17 +485,19 @@ describe("below-footer status rows", () => {
 });
 
 describe("priority statuses", () => {
-  test("shortens Neuralyzer from full to state to icon while keeping its click target", () => {
-    const statuses = new Map([
-      ["priority:neuralyzer", "🔒 Neuralyzer: On · Locked"],
-    ]);
+  test("uses Neuralyzer's variant while keeping its click target", () => {
+    const statuses = new Map([["priority:neuralyzer", "🛡️ On · Locked"]]);
     const harness = createHarness({ statuses });
+    harness.emit("status:variants", {
+      key: "priority:neuralyzer",
+      text: "🛡️ On · Locked",
+      variants: ["🛡️🔒"],
+    });
     const footer = harness.start();
-    expect(plain(mainLine(footer, 80))).toContain("🔒 Neuralyzer: On · Locked");
-    expect(plain(mainLine(footer, 28))).toContain("🔒 On · Locked");
-    const line = plain(mainLine(footer, 16));
-    expect(line).toContain("🔒• model");
-    const x = visibleWidth(line.slice(0, line.indexOf("🔒")));
+    expect(plain(mainLine(footer, 80))).toContain("🛡️ On · Locked");
+    const line = plain(mainLine(footer, 23));
+    expect(line).toContain("🛡️🔒• model");
+    const x = visibleWidth(line.slice(0, line.indexOf("🛡️")));
     expect(
       footer.handleMouse({
         type: "click",
@@ -585,7 +506,7 @@ describe("priority statuses", () => {
         y: 0,
         screenX: x,
         screenY: 0,
-        width: 16,
+        width: 23,
         height: 1,
         shift: false,
         alt: false,
@@ -597,6 +518,63 @@ describe("priority statuses", () => {
     ]);
     for (let width = 1; width <= 80; width++)
       expect(visibleWidth(mainLine(footer, width))).toBeLessThanOrEqual(width);
+  });
+
+  test("ignores stale variants and uses the latest matching event", () => {
+    const statuses = new Map([["priority:test", "a long status"]]);
+    const harness = createHarness({ statuses });
+    const footer = harness.start();
+    harness.emit("status:variants", {
+      key: "priority:test",
+      text: "a long status",
+      variants: ["  first\n badge  ", "x"],
+    });
+    expect(plain(mainLine(footer, 41))).toContain("first badge");
+    expect(plain(mainLine(footer, 18))).toContain("x• model");
+    statuses.set("priority:test", "a different long status");
+    expect(plain(mainLine(footer, 18))).not.toContain("x• model");
+    harness.emit("status:variants", {
+      key: "priority:test",
+      text: "a different long status",
+      variants: ["y"],
+    });
+    expect(plain(mainLine(footer, 18))).toContain("y• model");
+  });
+
+  test("ignores malformed events without replacing a valid entry", () => {
+    const statuses = new Map([["priority:test", "a long status"]]);
+    const harness = createHarness({ statuses });
+    const footer = harness.start();
+    harness.emit("status:variants", {
+      key: "priority:test",
+      text: "a long status",
+      variants: ["x"],
+    });
+    for (const data of [
+      null,
+      [],
+      {},
+      { key: 1, text: "a long status", variants: ["y"] },
+      { key: "priority:test", text: 1, variants: ["y"] },
+      { key: "priority:test", text: "a long status", variants: "y" },
+      { key: "priority:test", text: "a long status", variants: ["y", 1] },
+    ])
+      harness.emit("status:variants", data);
+    expect(plain(mainLine(footer, 18))).toContain("x• model");
+  });
+
+  test("does not show variants for non-priority statuses on the main line", () => {
+    const harness = createHarness({
+      statuses: new Map([["other", "a long status"]]),
+    });
+    harness.emit("status:variants", {
+      key: "other",
+      text: "a long status",
+      variants: ["unique badge"],
+    });
+    const footer = harness.start();
+    expect(plain(mainLine(footer, 80))).not.toContain("unique badge");
+    expect(plain(mainLine(footer, 80))).not.toContain("a long status");
   });
 
   test("promotes sorted statuses ahead of the agent, independently of stats", () => {
@@ -727,8 +705,8 @@ describe("extension status and command boundaries", () => {
       },
     }).start();
 
-    expect(mainLine(footer, 120)).toContain(`\x1b[35m • ${level}\x1b[0m`);
-    expect(mainLine(footer, 18)).toContain(`\x1b[35m• ${label}\x1b[0m`);
+    expect(mainLine(footer, 120)).toContain(`\x1b[35m${level}\x1b[0m`);
+    expect(mainLine(footer, 25)).toContain(`\x1b[35m${label}\x1b[0m`);
   });
 
   test.each([
@@ -753,7 +731,7 @@ describe("extension status and command boundaries", () => {
       expect(
         mainLine(footer, 120).trimEnd().endsWith(`provider • ${name}`),
       ).toBe(true);
-      expect(mainLine(footer, visibleWidth(label) + 4).trim()).toBe(label);
+      expect(mainLine(footer, widthFor("45%", label))).toContain(label);
     },
   );
 
@@ -804,5 +782,208 @@ describe("working state", () => {
 
     expect(plain(mainLine(footer, 12)).trimEnd()).toMatch(/model$/);
     expect(mainLine(footer, 12)).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
+  });
+});
+describe("weighted ladder and render cache", () => {
+  const normalize = (line: string) =>
+    plain(line).trim().replace(/ {2,}/g, "  ");
+
+  test("snapshots worst-case and minimal footer transitions", () => {
+    const statuses = new Map([
+      ["priority:activity", "● 3"],
+      ["priority:neuralyzer", "🛡️ On · Locked"],
+      ["active-agent", "🧠 stark"],
+    ]);
+    const harness = createHarness({
+      statuses,
+      cwd: "/workspace/.trees/project/feature-fix-footer-width-and-tags",
+      branch: "feature/fix-footer-width-and-tags",
+      session: "Fix footer density on small screens",
+      entries: [usageEntry(1, 1, 0, 0, 12.34)],
+      contextUsage: { percent: 64.2, contextWindow: 272_000 },
+      model: {
+        name: "GPT-6.1 Terra",
+        provider: "openai-codex",
+        reasoning: true,
+      },
+      thinkingLevel: "xhigh",
+    });
+    harness.emit("status:variants", {
+      key: "priority:neuralyzer",
+      text: "🛡️ On · Locked",
+      variants: ["🛡️🔒"],
+    });
+    const worst = harness.start();
+    const minimal = createHarness({
+      cwd: "p",
+      session: "",
+      branch: "",
+      entries: [],
+      model: { name: "model", provider: "", reasoning: false },
+    }).start();
+    const changes = (footer: Footer) => {
+      const rows: string[] = [];
+      let previous = "";
+      for (let width = 260; width >= 10; width--) {
+        const line = normalize(mainLine(footer, width));
+        if (line !== previous) rows.push(`${width}: ${line}`);
+        previous = line;
+      }
+      return rows;
+    };
+    expect(changes(worst)).toMatchInlineSnapshot(`
+      [
+        "260: /workspace/.trees/project/feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) • Fix footer density on small screens $12.34 • 64%/272k  ● 3 • 🛡️ On · Locked • 🧠 stark • OpenAI Codex • GPT-6.1 Terra • xhigh",
+        "226: /workspace/.trees/project/feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) • Fix footer density on small screens $12.34 • 64%/272k  ● 3 • 🛡️ On · Locked • 🧠 stark • OpenAI Codex • GPT-6.1 Terra • xhi",
+        "224: /workspace/.trees/project/feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) • Fix footer density on small screens $12.34 • 64%/272k  ● 3 • 🛡️ On · Locked • 🧠 stark • GPT-6.1 Terra • xhi",
+        "209: feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) • Fix footer density on small screens $12.34 • 64%/272k  ● 3 • 🛡️ On · Locked • 🧠 stark • GPT-6.1 Terra • xhi",
+        "183: feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) • Fix footer density on small screens 64%/272k  ● 3 • 🛡️ On · Locked • 🧠 stark • GPT-6.1 Terra • xhi",
+        "174: feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) • Fix footer density on small screens 64%/272k  ● 3• 🛡️ On · Locked• 🧠 stark• GPT-6.1 Terra• xhi",
+        "170: feature-fix-footer-width-and-tags (feature/fix-footer-width-and-tags) 64%/272k  ● 3• 🛡️ On · Locked• 🧠 stark• GPT-6.1 Terra• xhi",
+        "132: feature-fix-footer-width-and-tags 64%/272k  ● 3• 🛡️ On · Locked• 🧠 stark• GPT-6.1 Terra• xhi",
+        "96: feature-fix-footer-width-and-tags 64%/272k  ● 3• 🛡️🔒• 🧠 stark• GPT-6.1 Terra• xhi",
+        "86: feature-fix-footer-width-and-tags 64%/272k  ● 3• 🛡️🔒• 🧠• GPT-6.1 Terra• xhi",
+        "80: feature-fix-footer-width-and-tags 64%  ● 3• 🛡️🔒• 🧠• GPT-6.1 Terra• xhi",
+        "75: feature-fix-footer-width-and-tags 64%  ● 3• 🛡️🔒• 🧠• 6.1 Terra• xhi",
+        "71: 64%  ● 3• 🛡️🔒• 🧠• 6.1 Terra• xhi",
+        "37: 64%  🛡️🔒• 🧠• 6.1 Terra• xhi",
+        "32: 64%  🛡️🔒• 6.1 Terra• xhi",
+        "28: 64%  🛡️🔒• Terra• xhi",
+        "24: 64%  🛡️🔒• Terra",
+        "19: 64%  Terra",
+        "13: Terra",
+      ]
+    `);
+    expect(changes(minimal)).toMatchInlineSnapshot(`
+      [
+        "260: p 45%/262k  model",
+        "20: p 45%  model",
+        "15: 45%  model",
+        "13: model",
+      ]
+    `);
+  });
+
+  test("details never reappear across combinations and widths", () => {
+    for (let mask = 0; mask < 128; mask++) {
+      const statuses = new Map<string, string>();
+      if (mask & 1) statuses.set("priority:activity", "● 3");
+      if (mask & 2) statuses.set("priority:neuralyzer", "🛡️ On · Locked");
+      if (mask & 4) statuses.set("active-agent", "🧠 stark");
+      const h = createHarness({
+        statuses,
+        session: mask & 8 ? "session" : "",
+        branch: mask & 16 ? "branch" : "",
+        entries: mask & 32 ? [usageEntry(1, 1, 0, 0, 1.23)] : [],
+        model: { name: "GPT-6.1 Terra", reasoning: Boolean(mask & 64) },
+        thinkingLevel: "xhigh",
+      });
+      h.emit("status:variants", {
+        key: "priority:neuralyzer",
+        text: "🛡️ On · Locked",
+        variants: ["🛡️🔒"],
+      });
+      const footer = h.start();
+      const details = [
+        (s: string) =>
+          s.includes("/workspace/") ? 2 : s.includes("project") ? 1 : 0,
+        (s: string) => Number(s.includes("(branch)")),
+        (s: string) => Number(s.includes("session")),
+        (s: string) => Number(s.includes("$1.23")),
+        (s: string) => Number(s.includes("● 3")),
+        (s: string) =>
+          s.includes("On · Locked") ? 2 : s.includes("🛡️🔒") ? 1 : 0,
+        (s: string) => (s.includes("🧠 stark") ? 2 : s.includes("🧠") ? 1 : 0),
+        (s: string) => (s.includes("45%/262k") ? 2 : s.includes("45%") ? 1 : 0),
+        (s: string) =>
+          s.includes("GPT-6.1 Terra")
+            ? 3
+            : s.includes("6.1 Terra")
+              ? 2
+              : s.includes("Terra")
+                ? 1
+                : 0,
+        (s: string) => (s.includes("xhigh") ? 2 : s.includes("xhi") ? 1 : 0),
+        (s: string) => Number(s.includes("provider")),
+      ];
+      let previous = details.map(() => Infinity);
+      for (let width = 220; width >= 10; width--) {
+        const line = plain(mainLine(footer, width));
+        expect(
+          visibleWidth(line),
+          `mask ${mask} width ${width}`,
+        ).toBeLessThanOrEqual(width);
+        const current = details.map((detail) => detail(line));
+        current.forEach((value, i) =>
+          expect(
+            value,
+            `mask ${mask} width ${width} detail ${i}`,
+          ).toBeLessThanOrEqual(previous[i]!),
+        );
+        previous = current;
+      }
+    }
+  });
+
+  test("neuralyzer outlasts activity and context outlasts all details", () => {
+    const statuses = new Map([
+      ["priority:activity", "● 3"],
+      ["priority:neuralyzer", "🛡️ On · Locked"],
+      ["active-agent", "🧠 stark"],
+    ]);
+    const h = createHarness({
+      statuses,
+      model: { name: "GPT-6.1 Terra", reasoning: true },
+      thinkingLevel: "xhigh",
+    });
+    h.emit("status:variants", {
+      key: "priority:neuralyzer",
+      text: "🛡️ On · Locked",
+      variants: ["🛡️🔒"],
+    });
+    const footer = h.start();
+    const lines = Array.from({ length: 211 }, (_, i) =>
+      plain(mainLine(footer, 220 - i)),
+    );
+    expect(
+      lines.some((line) => !line.includes("● 3") && line.includes("🛡️🔒")),
+    ).toBe(true);
+    expect(
+      lines.some(
+        (line) =>
+          line.includes("45%") &&
+          line.includes("Terra") &&
+          !line.includes("🛡️"),
+      ),
+    ).toBe(true);
+    for (const line of lines) {
+      if (
+        line.includes("● 3") ||
+        line.includes("🛡️") ||
+        line.includes("🧠") ||
+        line.includes("xhi")
+      )
+        expect(line).toContain("45%");
+    }
+  });
+  test("caches lines and spans until data, width or theme invalidation changes", () => {
+    const statuses = new Map([["priority:test", "badge"]]);
+    const fg = vi.fn((_color: string, text: string) => text);
+    const h = createHarness({ statuses, footerTheme: { fg } });
+    const footer = h.start();
+    const first = footer.render(120);
+    const calls = fg.mock.calls.length;
+    expect(footer.render(120)).toBe(first);
+    expect(fg).toHaveBeenCalledTimes(calls);
+    statuses.set("priority:test", "new badge");
+    expect(footer.render(120)[0]).toContain("new badge");
+    expect(fg.mock.calls.length).toBeGreaterThan(calls);
+    const changed = fg.mock.calls.length;
+    footer.render(119);
+    expect(fg.mock.calls.length).toBeGreaterThan(changed);
+    const resized = fg.mock.calls.length;
+    footer.invalidate();
+    footer.render(119);
+    expect(fg.mock.calls.length).toBeGreaterThan(resized);
   });
 });
