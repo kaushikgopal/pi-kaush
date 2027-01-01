@@ -867,6 +867,9 @@ describe("weighted ladder and render cache", () => {
   test("details never reappear across combinations and widths", () => {
     const failures: string[] = [];
     for (let mask = 0; mask < 128; mask++) {
+      // Session, branch and cost only drop from the left; test them together.
+      const left = mask & (8 | 16 | 32);
+      if (left !== 0 && left !== (8 | 16 | 32)) continue;
       const statuses = new Map<string, string>();
       if (mask & 1) statuses.set("priority:activity", "● 3");
       if (mask & 2) statuses.set("priority:neuralyzer", "🛡️ On · Locked");

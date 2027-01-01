@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.13
+## 0.1.14
 
 - Use extension-provided `status:variants` to shorten priority badges instead of guessing Neuralyzer labels.
 - Drop main-line details by weight without bringing them back on narrower terminals; round context usage to a whole percent.
