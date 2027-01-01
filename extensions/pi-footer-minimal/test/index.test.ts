@@ -865,6 +865,7 @@ describe("weighted ladder and render cache", () => {
   });
 
   test("details never reappear across combinations and widths", () => {
+    const failures: string[] = [];
     for (let mask = 0; mask < 128; mask++) {
       const statuses = new Map<string, string>();
       if (mask & 1) statuses.set("priority:activity", "● 3");
@@ -909,20 +910,17 @@ describe("weighted ladder and render cache", () => {
       let previous = details.map(() => Infinity);
       for (let width = 220; width >= 10; width--) {
         const line = plain(mainLine(footer, width));
-        expect(
-          visibleWidth(line),
-          `mask ${mask} width ${width}`,
-        ).toBeLessThanOrEqual(width);
+        if (visibleWidth(line) > width)
+          failures.push(`mask ${mask} width ${width} overflows`);
         const current = details.map((detail) => detail(line));
-        current.forEach((value, i) =>
-          expect(
-            value,
-            `mask ${mask} width ${width} detail ${i}`,
-          ).toBeLessThanOrEqual(previous[i]!),
-        );
+        current.forEach((value, i) => {
+          if (value > previous[i]!)
+            failures.push(`mask ${mask} width ${width} detail ${i} returns`);
+        });
         previous = current;
       }
     }
+    expect(failures).toEqual([]);
   });
 
   test("neuralyzer outlasts activity and context outlasts all details", () => {
