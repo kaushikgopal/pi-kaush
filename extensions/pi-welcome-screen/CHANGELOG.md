@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix the welcome view staying half-drawn, above Pi's native resource list, when other extensions' `session_start` handlers take longer than about 150 ms. The header now keeps waiting while Pi's resource panel is still empty and swaps in the welcome view on the frame Pi fills it.
 - Add `PI_WELCOME_SCREEN_EXPANDED=1` to always show every list instead of collapsed headings.
 - Hide Pi's fullscreen `Model scope:` row beneath the header while the welcome screen is mounted, restoring it if the header is removed. Ctrl+P still cycles models.
 - Swap in the welcome view on the first frame after Pi fills its resource panel, instead of briefly showing the native list until the next 50 ms poll.

@@ -1920,6 +1920,8 @@ class WelcomeHeader implements Component {
   private cachedLines: string[] | undefined;
   private readonly bridges = new Map<ResourcePanel, ResourceBridge>();
   private sawResourcePanel = false;
+  // Set once Pi fills the panel, complete or not.
+  private sawResourceText = false;
   private disposed = false;
   private readonly notify: (
     message: string,
@@ -1994,6 +1996,7 @@ class WelcomeHeader implements Component {
       if (panel) {
         this.sawResourcePanel = true;
         snapshot = inspectResourcePanel(panel);
+        if (snapshot.resourceText) this.sawResourceText = true;
       }
     } catch {
       panel = undefined;
@@ -2147,8 +2150,15 @@ class WelcomeHeader implements Component {
   render(width: number): string[] {
     // Pi redraws the header just before the resource rows it fills in after
     // session_start, so capturing here swaps them in the same frame instead
-    // of flashing the native list until the next poll.
-    if (!this.resources && this.resourceReadyTimer && !this.disposed)
+    // of flashing the native list until the next poll. Slow session_start
+    // handlers can delay those rows past the poll, so keep checking while
+    // the recognized panel is still empty; that check stays cheap.
+    const awaitingRows = this.sawResourcePanel && !this.sawResourceText;
+    if (
+      !this.resources &&
+      !this.disposed &&
+      (this.resourceReadyTimer || awaitingRows)
+    )
       this.tryCaptureResources();
     if (this.cachedLines && this.cachedWidth === width) {
       return this.cachedLines;

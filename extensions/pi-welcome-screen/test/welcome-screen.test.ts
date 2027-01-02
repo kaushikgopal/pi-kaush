@@ -1382,6 +1382,28 @@ describe("welcome resource-panel bridge", () => {
     header.dispose();
   });
 
+  test("captures resources Pi shows after slow session_start handlers", async () => {
+    // Pi mounts the empty panel first and fills it only after every
+    // session_start handler returns, which can take longer than the poll.
+    const panel = makeContainer();
+    const tui = {
+      children: [
+        makeContainer([makeContainer(), panel, makeContainer()]),
+        ...Array.from({ length: 6 }, emptyComponent),
+      ],
+      requestRender() {},
+    };
+    const header = installHeader()(tui, plainTheme);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    panel.children.push(...makeKnownResourceChildren());
+    const rendered = header.render(80).join("\n");
+    expect(rendered).toContain("• AGENTS.md");
+    expect(rendered).not.toContain("unrecognized Pi layout");
+    expect(panel.children).toEqual([]);
+    header.dispose?.();
+  });
+
   test("PI_WELCOME_SCREEN_EXPANDED keeps every list visible", async () => {
     const original = process.env.PI_WELCOME_SCREEN_EXPANDED;
     process.env.PI_WELCOME_SCREEN_EXPANDED = " On ";
